@@ -1,0 +1,17 @@
+# ambiente Python locale
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# dati personali prodotti dallo script: non vanno mai nel repository
+dati/
+config.json
+archivio/
+cartellino_*.html
+cartellino_*.csv
+log.txt
+*.log
+
+# file di sistema
+.DS_Store
