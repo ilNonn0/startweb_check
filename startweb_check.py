@@ -58,7 +58,8 @@ PAUSA_MASSIMA = 60                    # durata massima
 SENZA_PAUSA_LIBERO = 6 * 60 + 30      # pausa non timbrata: fino a 6:30 nessuna decurtazione
 SENZA_PAUSA_TETTO = 6 * 60 + 45       # 6:31-6:45: tolti i minuti oltre 6:30
 PAUSA_AUTOMATICA = 45                 # da 6:46: pausa automatica di 45 min, niente buono
-BUONO_MIN_POMERIGGIO = 60             # buono pasto: almeno 1h di lavoro dopo la pausa
+BUONO_MIN_PRESENZA = 7 * 60          # buono pasto: almeno 7 ore di lavoro in presenza...
+BUONO_MIN_POMERIGGIO = 60             # ...e almeno 1 ora di lavoro dopo la pausa
 EMAIL_BUONI = "autorizzazioni.entrate@santannapisa.it"
 GIORNI_AVVISO_SCADENZA = 45           # avviso residui in scadenza
 GIORNI_RICHIESTA_PENDENTE = 3         # richiesta "Aperta" da sollecitare
@@ -525,6 +526,7 @@ class Pausa:
     prima_13: int = 0               # minuti di uscita prima delle 13:00
     decurtati: Optional[int] = 0    # None = non calcolabile
     pomeriggio: int = 0             # minuti lavorati dopo la pausa
+    lavorato: int = 0               # minuti lavorati in presenza (pausa decurtata)
     buono: bool = False
     motivo_buono: str = ""
 
@@ -538,7 +540,8 @@ def analisi_pausa(g: Giorno) -> Optional[Pausa]:
     - pausa non timbrata: fino a 6:30 lavorate nessuna decurtazione, da 6:31 a 6:45
       si tolgono i minuti oltre 6:30, da 6:46 scatta la pausa automatica di 45 min
       e si perde il buono pasto;
-    - buono pasto: almeno 1 ora di lavoro dopo la pausa, dopo il normale orario mattutino.
+    - buono pasto (regolamento interno): almeno 7 ore di lavoro in presenza e almeno
+      1 ora di lavoro dopo la pausa pranzo.
     """
     c = g.coppie
     if not c:
@@ -555,9 +558,16 @@ def analisi_pausa(g: Giorno) -> Optional[Pausa]:
             return p
         p.durata = e2 - inizio
         p.decurtati = max(0, PAUSA_MINIMA - p.durata)
-        p.buono = pomeriggio >= BUONO_MIN_POMERIGGIO
-        if not p.buono:
-            p.motivo_buono = f"solo {hm(pomeriggio)} di lavoro dopo la pausa (serve almeno 1:00)"
+        p.lavorato = g.presenza - p.decurtati
+        motivi = []
+        if p.lavorato < BUONO_MIN_PRESENZA:
+            motivi.append(f"solo {hm(p.lavorato)} di lavoro in presenza (servono almeno "
+                          f"{hm(BUONO_MIN_PRESENZA)})")
+        if pomeriggio < BUONO_MIN_POMERIGGIO:
+            motivi.append(f"solo {hm(pomeriggio)} di lavoro dopo la pausa (serve almeno "
+                          f"{hm(BUONO_MIN_POMERIGGIO)})")
+        p.buono = not motivi
+        p.motivo_buono = "; ".join(motivi)
         return p
     # nessuna pausa timbrata nella fascia di pranzo
     tot = g.presenza
@@ -726,7 +736,8 @@ def analizza(giorni, totali_voce, richieste, residui, voci, anno, mese, oggi) ->
         bg = buono_giorno(g)
         if bg and not bg[0] and bg[1] and p and p.tipo == "timbrata":
             a.aggiungi(INFO, g.data, "Buono pasto non maturato", bg[1],
-                       f"Serve almeno {hm(BUONO_MIN_POMERIGGIO)} di lavoro dopo la pausa pranzo.")
+                       f"Servono almeno {hm(BUONO_MIN_PRESENZA)} di lavoro in presenza e almeno "
+                       f"{hm(BUONO_MIN_POMERIGGIO)} di lavoro dopo la pausa pranzo.")
 
         # verifica del conteggio sui giorni solo ordinari
         if p and p.decurtati is not None and _solo_ordinario(g):
@@ -849,7 +860,8 @@ def analizza(giorni, totali_voce, richieste, residui, voci, anno, mese, oggi) ->
             a.aggiungi(ATTENZIONE, None,
                        f"Buoni pasto: il portale ne conta {r['buoni_portale']}, dalle timbrature ne "
                        f"risultano {r['buoni_stimati']}",
-                       f"Giorni con pausa valida e almeno 1 ora di lavoro dopo la pausa: {elenco}.",
+                       f"Giorni con almeno {hm(BUONO_MIN_PRESENZA)} in presenza, pausa valida e almeno "
+                       f"{hm(BUONO_MIN_POMERIGGIO)} di lavoro dopo la pausa: {elenco}.",
                        f"Confronta i giorni con il cartellino; per chiarimenti scrivi a {EMAIL_BUONI}.")
     else:
         a.aggiungi(INFO, None, f"Buoni pasto maturati finora (stima): {r['buoni_stimati']}",

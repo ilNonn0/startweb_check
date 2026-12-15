@@ -125,9 +125,24 @@ def test_pausa_fuori_fascia_e_lunga():
 
 
 def test_buono_pasto():
-    assert s.buono_giorno(giorno_sede(540, 790, 830, 1080)) == (True, "")
+    assert s.buono_giorno(giorno_sede(540, 790, 830, 1080)) == (True, "")   # 8:30 in presenza
     ok, motivo = s.buono_giorno(giorno_sede(540, 790, 830, 870))  # solo 40 min dopo la pausa
-    assert not ok and "0:40" in motivo
+    assert not ok and "0:40 di lavoro dopo la pausa" in motivo
+
+
+def test_buono_pasto_sette_ore_in_presenza():
+    # 9:00-13:00 + 13:30-16:30 = 7:00 esatte -> buono
+    assert s.buono_giorno(giorno_sede(540, 780, 810, 990)) == (True, "")
+    # un minuto in meno (6:59) -> niente buono, anche con 3 ore dopo la pausa
+    ok, motivo = s.buono_giorno(giorno_sede(540, 780, 810, 989))
+    assert not ok and "6:59 di lavoro in presenza" in motivo and "dopo la pausa" not in motivo
+    # le 7 ore si contano al netto della pausa decurtata: 12:45-13:20 toglie 10 min
+    # 8:50-12:45 + 13:20-16:25 = 7:00 di presenza, 6:50 lavorate -> niente buono
+    ok, motivo = s.buono_giorno(giorno_sede(530, 765, 800, 985))
+    assert not ok and "6:50 di lavoro in presenza" in motivo
+    # entrambe le condizioni mancanti: tutti e due i motivi
+    ok, motivo = s.buono_giorno(giorno_sede(600, 780, 810, 840))
+    assert not ok and "in presenza" in motivo and "dopo la pausa" in motivo
     agile = giorno_sede(540, 790, 830, 1080)
     agile.voci = [("267 LAVORO AGILE GIORNATA", 465, "OO")]
     assert s.buono_giorno(agile) is None

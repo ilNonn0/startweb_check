@@ -79,7 +79,7 @@ Codici di uscita: `0` nessun errore, `1` errori trovati nel cartellino, `2` esec
 | Pausa pranzo decurtata (uscita prima delle 13:00, pausa sotto i 30 min) | uscita 12:45, rientro 13:20 → 10 min tolti |
 | Pausa iniziata dopo le 14:30, pausa oltre 1 ora | — |
 | Pausa non timbrata (oltre 6:30 minuti tolti, da 6:46 scatto di 45 min e buono perso) | — |
-| Buono pasto per giorno e confronto con il numero del portale | 8 giorni validi dalle timbrature, 7 secondo il portale |
+| Buono pasto per giorno (7 ore in presenza e 1 ora dopo la pausa) e confronto con il numero del portale | 8 giorni validi dalle timbrature, 7 secondo il portale |
 | Ore conteggiate diverse dal calcolo atteso | decurtazioni che le regole sulla pausa non spiegano |
 | Missione: ore richieste e ore conteggiate | 12:45 richieste, 12:45 conteggiate |
 | Lavoro agile e timbrature nello stesso giorno | — |
@@ -98,13 +98,13 @@ Le regole vengono dal regolamento della Scuola. Sono state verificate confrontan
   - fino a 6:30 lavorate, nessuna decurtazione;
   - da 6:31 a 6:45, si tolgono i minuti oltre 6:30;
   - da 6:46, scatta la pausa automatica di 45 minuti e si perde il buono pasto.
-- **Buono pasto:** serve almeno 1 ora di lavoro dopo la pausa, dopo il normale orario del mattino. I giorni in lavoro agile e in missione non contano. Per informazioni: `autorizzazioni.entrate@santannapisa.it`.
+- **Buono pasto:** servono almeno **7 ore di lavoro in presenza** (al netto della pausa) e almeno **1 ora di lavoro dopo la pausa pranzo**. I giorni in lavoro agile e in missione non contano. Per informazioni: `autorizzazioni.entrate@santannapisa.it`.
 
 **Due punti interpretati:** il regolamento non li precisa del tutto.
 - **Scatto di 45 minuti nei giorni con rientro:** se la pausa non è timbrata, lo script lo applica con le stesse soglie dei giorni senza rientro.
 - **Buono pasto:** non è chiaro come contino un permesso al mattino o una pausa più breve di 30 minuti.
 
-In entrambi i casi lo script avvisa se il portale conta diversamente: «ore conteggiate diverse dal calcolo» e «buoni pasto: il portale ne conta…». Tutte le soglie sono costanti modificabili in cima allo script (`PAUSA_*`, `SENZA_PAUSA_*`, `BUONO_MIN_POMERIGGIO`).
+In entrambi i casi lo script avvisa se il portale conta diversamente: «ore conteggiate diverse dal calcolo» e «buoni pasto: il portale ne conta…». Tutte le soglie sono costanti modificabili in cima allo script (`PAUSA_*`, `SENZA_PAUSA_*`, `BUONO_MIN_PRESENZA`, `BUONO_MIN_POMERIGGIO`).
 
 ## Esecuzione automatica
 
