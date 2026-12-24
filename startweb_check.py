@@ -6,13 +6,15 @@ di un mese e lo analizza: orario teorico e svolto, saldo, richieste,
 eccedenze, residui in scadenza e anomalie, con l'indicazione di come
 correggere ogni problema.
 
-Uso:
-    python3 startweb_check.py                     # mese corrente
-    python3 startweb_check.py --mese 2026-11      # mese a scelta
-    python3 startweb_check.py --salva-credenziali # salva utente e password nel portachiavi
+Uso (attraverso run.sh, che attiva il virtual environment):
+    ./run.sh                                  # controllo del mese corrente
+    ./run.sh --mese 2026-11                   # controllo di un mese a scelta
+    ./run.sh controlla --mese prec            # come sopra, con il nome del comando
+    ./run.sh rendiconta --dal 2026-11-01 --al 2026-12-31   # ore SSSA e private per giorno
+    ./run.sh --salva-credenziali              # salva utente e password nel portachiavi
 
-Dipendenze: requests (obbligatoria); keyring (facoltativa, per non
-digitare la password a ogni esecuzione).
+Dipendenze: requests (obbligatoria), keyring (facoltativa, per non
+digitare la password a ogni esecuzione), PyYAML (per rendiconta).
 
 Codici di uscita: 0 = nessun errore, 1 = trovati errori nel cartellino,
 2 = esecuzione fallita (login, rete, risposta inattesa).
@@ -1221,7 +1223,16 @@ def ultima_istantanea(cartella_mese: Path, esclusa: Optional[Path] = None) -> Op
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Scarica e analizza il cartellino StartWeb.")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # comandi: "controlla" (predefinito) e "rendiconta"
+    if argv and argv[0] == "rendiconta":
+        import rendiconta
+        return rendiconta.main(argv[1:])
+    if argv and argv[0] == "controlla":
+        argv = argv[1:]
+    ap = argparse.ArgumentParser(prog="run.sh [controlla]",
+                                 description="Scarica e analizza il cartellino StartWeb. "
+                                             "Per le ore da rendicontare: run.sh rendiconta --help")
     ap.add_argument("--mese", help="mese da analizzare: AAAA-MM, oppure \"prec\" per il mese precedente (predefinito: mese corrente)")
     ap.add_argument("--utente", help="utente StartWeb (salvato in config.json)")
     ap.add_argument("--iddip", type=int, help="ID dipendente StartWeb (salvato in config.json)")

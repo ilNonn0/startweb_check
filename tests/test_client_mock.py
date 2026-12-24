@@ -65,7 +65,10 @@ class Finto(BaseHTTPRequestHandler):
         visti.append((metodo, q, corpo, self.headers.get("X-Requested-With")))
         nome = {"ConsultaCartellino": "cartellino", "ConsultaRichiesteConDettaglio": "richieste",
                 "ConsultaVociGeneriche": "voci", "ConsultaResidui": "residui"}[metodo]
-        self._invia(200, (FIX / f"{nome}.json").read_text(encoding="utf-8"), "application/json")
+        cartella = FIX
+        if metodo == "ConsultaCartellino" and json.loads(corpo)["_dtdatainizio"].startswith("202611"):
+            cartella = FIX.parent / "nov"
+        self._invia(200, (cartella / f"{nome}.json").read_text(encoding="utf-8"), "application/json")
 
 
 def avvia():
@@ -107,4 +110,34 @@ def test_login_e_download(tmp_path):
     env["STARTWEB_PASSWORD"] = "sbagliata"
     p3 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
     assert p3.returncode == 2 and "Utente o password errati" in p3.stderr
+    srv.shutdown()
+
+
+def test_rendiconta_scarica_e_usa_la_cache(tmp_path):
+    visti.clear()
+    srv = avvia()
+    (tmp_path / "config.json").write_text(json.dumps({"utente": "mario", "iddip": 12345}))
+    (tmp_path / "profilo.yaml").write_text((ROOT / "profilo.esempio.yaml").read_text(encoding="utf-8"))
+    env = dict(os.environ, STARTWEB_BASE=f"http://127.0.0.1:{srv.server_port}", STARTWEB_DIR=str(tmp_path),
+               STARTWEB_PASSWORD="segreta")
+    cmd = [sys.executable, str(ROOT / "startweb_check.py"), "rendiconta", "--dal", "2026-11-01",
+           "--al", "2026-12-31", "--oggi", "2026-12-14", "--no-apri"]
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    assert "Totale: SSSA 206:44" in p.stdout
+    mesi = [json.loads(c)["_dtdatainizio"][:6] for m, _, c, _ in visti if m == "ConsultaCartellino"]
+    assert mesi == ["202611", "202612"]
+    assert (tmp_path / "cache" / "cartellino_2026-11.json").exists()
+
+    # seconda esecuzione: novembre è chiuso e viene dalla cache, dicembre si riscarica
+    visti.clear()
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0
+    mesi = [json.loads(c)["_dtdatainizio"][:6] for m, _, c, _ in visti if m == "ConsultaCartellino"]
+    assert mesi == ["202612"]
+
+    # con --aggiorna si riscarica tutto
+    visti.clear()
+    subprocess.run(cmd + ["--aggiorna"], env=env, capture_output=True, text=True, timeout=60)
+    assert len([m for m, *_ in visti if m == "ConsultaCartellino"]) == 2
     srv.shutdown()

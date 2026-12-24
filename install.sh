@@ -89,6 +89,10 @@ echo "Installo le dipendenze ..."
 "$VENV/bin/python" -m pip install --quiet -r "$DIR/requirements.txt"
 chmod +x "$DIR/run.sh"
 mkdir -p "$DATI"
+if [ ! -f "$DATI/profilo.yaml" ]; then
+    cp "$DIR/profilo.esempio.yaml" "$DATI/profilo.yaml"
+    echo "Creato $DATI/profilo.yaml: imposta la tua ipotesi oraria prima di usare «rendiconta»."
+fi
 echo "Installazione completata."
 
 if [ "${1:-}" = "--cron" ]; then

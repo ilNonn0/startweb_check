@@ -1,6 +1,11 @@
-# startweb_check: controllo del cartellino StartWeb
+# startweb_check: cartellino StartWeb e ore da rendicontare
 
-Lo script scarica dal portale StartWeb della Scuola Superiore Sant'Anna il cartellino di un mese, le richieste, le voci mensili e i residui. Poi produce:
+Lo script legge dal portale StartWeb della Scuola Superiore Sant'Anna il tuo cartellino. Ha due comandi:
+
+- **`controlla`** (predefinito): analizza un mese e segnala errori e anomalie, con l'indicazione di come risolverli.
+- **`rendiconta`**: per ogni giorno di un periodo calcola le ore lavorate per la Scuola, da rendicontare su progetti SSSA, e le ore disponibili per attività private come incarichi esterni autorizzati. Vedi [Rendicontazione delle ore](#rendicontazione-delle-ore).
+
+Il controllo mensile scarica cartellino, richieste, voci mensili e residui, e produce:
 
 - **Riepilogo:** ore teoriche, ore svolte e saldo del mese, gli stessi numeri del portale; ore in sede, in lavoro agile e in missione; ore eccedenti e ore in difetto. Per la categoria EP anche il saldo del trimestre.
 - **Segnalazioni:** divise in *errore*, *da verificare* e *informazione*. Ognuna dice **come risolvere** il problema.
@@ -37,13 +42,15 @@ Utente e ID vengono salvati in `dati/config.json`, dentro la cartella del proget
 - la variabile d'ambiente `STARTWEB_PASSWORD`;
 - `STARTWEB_PASSWORD_FILE`, il percorso di un file che contiene solo la password. Il file deve avere i permessi `chmod 600`, altrimenti lo script si rifiuta di leggerlo.
 
+Per usare `rendiconta` imposta anche il tuo profilo orario in `dati/profilo.yaml`, che l'installazione crea copiando `profilo.esempio.yaml`. Vedi [Profilo orario](#profilo-orario).
+
 `run.sh` e `run.bat` attivano il virtual environment, lanciano lo script con le opzioni ricevute, disattivano l'ambiente e restituiscono il codice di uscita dello script. Usali sempre al posto di `python3 startweb_check.py`.
 
 ### Disinstallazione
 
 ```bash
 ./install.sh --disinstalla      # toglie le righe da cron e cancella .venv
-rm -rf dati                     # solo se vuoi cancellare anche dati, report e configurazione
+rm -rf dati                     # solo se vuoi cancellare anche dati, cache, report, profilo e configurazione
 ```
 
 Su Windows basta cancellare la cartella del progetto e le attività pianificate. Per la password salvata, rimuovi la voce `startweb-santanna` da Gestione credenziali.
@@ -51,9 +58,11 @@ Su Windows basta cancellare la cartella del progetto e le attività pianificate.
 ## Uso
 
 ```bash
-./run.sh                   # mese corrente
-./run.sh --mese 2026-11    # un mese a scelta (AAAA-MM)
-./run.sh --mese prec       # il mese appena chiuso
+./run.sh                   # controllo del mese corrente
+./run.sh --mese 2026-11    # controllo di un mese a scelta (AAAA-MM)
+./run.sh --mese prec       # controllo del mese appena chiuso
+./run.sh controlla --mese prec    # identico, con il nome del comando
+./run.sh rendiconta --mese 2026-11  # ore SSSA e private per giorno (vedi sotto)
 ```
 
 Tutto ciò che lo script produce finisce nella sottocartella `dati/` del progetto, esclusa da git (per usare un'altra cartella imposta `STARTWEB_DIR`):
@@ -61,9 +70,12 @@ Tutto ciò che lo script produce finisce nella sottocartella `dati/` del progett
 | File | Contenuto |
 |---|---|
 | `dati/config.json` | utente e ID dipendente |
+| `dati/profilo.yaml` | profilo orario per `rendiconta` |
 | `dati/cartellino_AAAA-MM.html` | report completo (si apre da solo; `--no-apri` per evitarlo) |
 | `dati/cartellino_AAAA-MM.csv` | una riga per giorno, apribile con Excel |
 | `dati/archivio/AAAA-MM/<data-ora>/` | risposte originali del portale e istantanea dei giorni |
+| `dati/rendiconta_<dal>_<al>.html/.csv` | report delle ore da rendicontare |
+| `dati/cache/` | cartellini mensili scaricati da `rendiconta` |
 
 Codici di uscita: `0` nessun errore, `1` errori trovati nel cartellino, `2` esecuzione fallita (login, rete, opzioni errate). Il codice 1 serve per farsi avvisare quando lo script gira da solo.
 
@@ -105,6 +117,69 @@ Le regole vengono dal regolamento della Scuola. Sono state verificate confrontan
 - **Buono pasto:** non è chiaro come contino un permesso al mattino o una pausa più breve di 30 minuti.
 
 In entrambi i casi lo script avvisa se il portale conta diversamente: «ore conteggiate diverse dal calcolo» e «buoni pasto: il portale ne conta…». Tutte le soglie sono costanti modificabili in cima allo script (`PAUSA_*`, `SENZA_PAUSA_*`, `BUONO_MIN_PRESENZA`, `BUONO_MIN_POMERIGGIO`).
+
+## Rendicontazione delle ore
+
+Serve a chi rendiconta a posteriori ore su progetti conto terzi, regionali o europei, oppure su incarichi esterni. Al posto della vista di dettaglio del cartellino, un giorno alla volta, ottieni per ogni giorno del periodo:
+
+| Colonna | Significato |
+|---|---|
+| **Tipo** | sede, lavoro agile, missione, ferie, sciopero, festivo/riposo... |
+| **Orario SSSA** | inizio e fine del lavoro per la Scuola: dalle timbrature, dagli orari della missione o, per il lavoro agile, stimato dal profilo orario |
+| **Ore SSSA** | ore lavorate per la Scuola, divise in **ordinarie** ed **eccedenti** |
+| **Assenze** | ferie, permessi, sciopero, ore in difetto |
+| **Private (max)** | ore indicative per attività private: tetto giornaliero prudenziale meno le ore SSSA |
+| **Fasce libere** | quando puoi collocare le attività private: prima dell'inizio e dopo la fine del lavoro per la Scuola |
+| **Note** | orario stimato, giornata in correzione, anomalie, orario teorico diverso dal profilo |
+
+Il riepilogo divide i totali per mese. Le ore private sono separate tra giorni con lavoro per la Scuola e giorni liberi (weekend, festivi, ferie).
+
+```bash
+./run.sh rendiconta --dal 2026-01-01 --al 2026-06-30
+./run.sh rendiconta --mese 2026-11
+./run.sh rendiconta --dal 2026-11-01            # fino a ieri
+```
+
+| Opzione | Effetto |
+|---|---|
+| `--dal AAAA-MM-GG`, `--al AAAA-MM-GG` | periodo da analizzare (`--al` predefinito: ieri) |
+| `--mese AAAA-MM` | in alternativa: un mese intero |
+| `--profilo FILE` | profilo orario diverso da `dati/profilo.yaml` |
+| `--aggiorna` | riscarica anche i mesi già chiusi |
+| `--offline` | usa solo i dati già salvati, senza login |
+| `--no-apri`, `--silenzioso` | non apre il report; non stampa il riepilogo |
+
+Il report si salva in `dati/rendiconta_<dal>_<al>.html`, con accanto il `.csv` apribile con Excel.
+
+**Come si contano le ore SSSA.** Si sommano le voci di lavoro del cartellino: ordinario, lavoro agile, missione e ore eccedenti. Assenze, permessi, scioperi e recuperi restano fuori. Per questo il totale può essere più basso delle «ore svolte» del portale, che in alcuni casi includono il giorno di sciopero o il permesso. Le regole dei singoli programmi di finanziamento (solo ore ordinarie, tempo di viaggio, tetti annui) non sono applicate: hai le ore ordinarie ed eccedenti separate e scegli tu quali dichiarare.
+
+**Attività private.** Per il lavoro autonomo (co.co.co., incarichi a progetto, lavoro per spin-off o aziende) l'orario lo gestisci tu e il limite giornaliero non è vincolante. Lo script usa un tetto prudenziale sul totale tra Scuola e attività private, predefinito a 13 ore (24 meno le 11 di riposo giornaliero). Si può cambiare o togliere nel profilo. Gli incarichi esterni restano fuori dall'orario di servizio, salvo ferie o permessi.
+
+**Cache.** Ogni mese scaricato viene salvato in `dati/cache/`. I mesi già chiusi dal portale, cioè interamente elaborati, non vengono più riscaricati: una rendicontazione di un anno fa il login una volta e scarica solo i mesi ancora aperti. Se il mese è già stato scaricato dal controllo mensile, viene riletto dall'archivio.
+
+### Profilo orario
+
+Il portale non registra gli orari dei giorni di lavoro agile. Lo script li stima con l'articolazione oraria della Scuola che hai scelto, indicata in `dati/profilo.yaml`:
+
+```yaml
+orario:
+  ipotesi: 3            # 1, 2, 3 o 4
+  giorno_corto: venerdi # ipotesi 3: il giorno da 5 ore
+lavoro_agile:
+  ingresso: "09:00"     # entro la flessibilità 8:00-9:30
+  pausa_minuti: 30      # pausa alle 13:00 nei giorni con rientro
+attivita_private:
+  limite_giornaliero: "13:00"   # null = nessun tetto
+```
+
+| Ipotesi | Articolazione | Da indicare |
+|---|---|---|
+| 1 | 2 rientri: 3 giorni da 6 ore, 2 da 9 ore | `giorni_rientro: [lunedi, giovedi]` |
+| 2 | 3 rientri: 2 giorni da 6 ore, 3 da 8 ore | `giorni_rientro: [lunedi, mercoledi, giovedi]` |
+| 3 | 4 rientri: 1 giorno da 5 ore, 4 da 7:45 | `giorno_corto: venerdi` (predefinito) |
+| 4 | 5 rientri: 4 giorni da 7 ore, 1 da 8 ore | `giorno_lungo: mercoledi` |
+
+Un giorno di lavoro agile va dall'ingresso indicato per le ore che il cartellino attribuisce a quel giorno, più la pausa alle 13:00 se il giorno supera le 6 ore. Per esempio, nell'ipotesi 3 con ingresso alle 9:00: 9:00-17:15 dal lunedì al giovedì, 9:00-14:00 il venerdì. Lo script avvisa se l'uscita stimata cade fuori dalla fascia di uscita prevista dall'ipotesi, e se l'orario teorico di un giorno non corrisponde all'ipotesi indicata. Scrivi gli orari tra virgolette (`"09:00"`): senza, YAML li interpreta in modo diverso.
 
 ## Esecuzione automatica
 
@@ -155,13 +230,14 @@ python -m pytest tests -q
 deactivate
 ```
 
-I test usano dati di esempio nel formato delle risposte del portale, con nomi e identificativi fittizi. Login e download sono verificati con un finto portale locale.
+I test coprono il controllo mensile e la rendicontazione, e usano dati di esempio nel formato delle risposte del portale, con nomi e identificativi fittizi. Login e download sono verificati con un finto portale locale.
 
 ## Limiti
 
 - Le correzioni vanno fatte da *Le mie richieste* o tramite l'Ufficio Personale: lo script le segnala ma non le esegue.
 - Lo script usa le stesse chiamate interne della pagina web di StartWeb (`rpc/*.aspx`). Se il fornitore aggiorna il portale potrebbero cambiare: in quel caso lo script si ferma con un messaggio chiaro (codice 2) invece di produrre dati sbagliati.
 - I saldi contano solo i giorni elaborati e precedenti a oggi, come fa il portale.
+- Gli orari dei giorni di lavoro agile sono stimati dal profilo orario, perché il portale non li registra: nel report sono indicati come stima.
 - Non è uno strumento ufficiale della Scuola: in caso di dubbio fa fede il cartellino del portale.
 
 ## Licenza

@@ -1,0 +1,34 @@
+# Profilo orario per la rendicontazione (comando: ./run.sh rendiconta).
+# install.sh lo copia in dati/profilo.yaml: modifica quella copia, non questo file.
+# Scrivi sempre gli orari tra virgolette, per esempio "09:00".
+
+orario:
+  # Articolazione oraria scelta, tra le quattro previste dalla Scuola:
+  #   1 = 2 rientri: 3 giorni da 6 ore e 2 giorni da 9 ore
+  #   2 = 3 rientri: 2 giorni da 6 ore e 3 giorni da 8 ore
+  #   3 = 4 rientri: 1 giorno da 5 ore (venerdì) e 4 giorni da 7:45
+  #   4 = 5 rientri: 4 giorni da 7 ore e 1 giorno da 8 ore
+  ipotesi: 3
+
+  # Solo per l'ipotesi 1 (2 giorni) o 2 (3 giorni): i giorni con rientro pomeridiano.
+  # giorni_rientro: [lunedi, giovedi]
+
+  # Solo per l'ipotesi 3: il giorno da 5 ore (di norma il venerdì).
+  giorno_corto: venerdi
+
+  # Solo per l'ipotesi 4: il giorno da 8 ore.
+  # giorno_lungo: mercoledi
+
+lavoro_agile:
+  # Il portale non registra gli orari dei giorni di lavoro agile: lo script li stima
+  # partendo da questo ingresso (entro la flessibilità 8:00-9:30) e dalle ore del giorno,
+  # con la pausa pranzo alle 13:00 nei giorni con rientro.
+  ingresso: "09:00"
+  pausa_minuti: 30
+
+attivita_private:
+  # Ore indicative al giorno per incarichi esterni autorizzati (spin-off, aziende).
+  # Per il lavoro autonomo il limite non è vincolante: è un tetto prudenziale sul totale
+  # tra Scuola e attività private (13 ore = 24 meno le 11 di riposo giornaliero).
+  # Scrivi null per non applicare alcun tetto.
+  limite_giornaliero: "13:00"

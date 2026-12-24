@@ -25,6 +25,11 @@ echo Installo le dipendenze ...
 "%VENV%\Scripts\python.exe" -m pip install --quiet --upgrade pip
 "%VENV%\Scripts\python.exe" -m pip install --quiet -r "%DIR%requirements.txt"
 if errorlevel 1 exit /b 1
+if not exist "%DIR%dati" mkdir "%DIR%dati"
+if not exist "%DIR%dati\profilo.yaml" (
+    copy "%DIR%profilo.esempio.yaml" "%DIR%dati\profilo.yaml" >nul
+    echo Creato dati\profilo.yaml: imposta la tua ipotesi oraria prima di usare rendiconta.
+)
 
 echo.
 echo Installazione completata. Passo successivo:
