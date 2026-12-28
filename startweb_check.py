@@ -1227,9 +1227,77 @@ def ultima_istantanea(cartella_mese: Path, esclusa: Optional[Path] = None) -> Op
     return None
 
 
+# testi di argparse in italiano (argparse li passa da gettext: qui li sostituiamo)
+_ARGPARSE_IT = {
+    "usage: ": "uso: ",
+    "options": "opzioni",
+    "optional arguments": "opzioni",
+    "positional arguments": "argomenti",
+    "show this help message and exit": "mostra questo aiuto ed esce",
+    "%(prog)s: error: %(message)s\n": "%(prog)s: errore: %(message)s\n",
+    "the following arguments are required: %s": "mancano gli argomenti obbligatori: %s",
+    "unrecognized arguments: %s": "argomenti non riconosciuti: %s",
+    "expected one argument": "serve un valore",
+    "invalid choice: %(value)r (choose from %(choices)s)": "scelta non valida: %(value)r (scegli fra %(choices)s)",
+    "argument %(argument_name)s: %(message)s": "argomento %(argument_name)s: %(message)s",
+}
+_gettext_originale = argparse._
+argparse._ = lambda testo: _ARGPARSE_IT.get(testo, _gettext_originale(testo))
+
+AIUTO = """\
+startweb_check: cartellino StartWeb e ore da rendicontare
+
+Uso:  ./run.sh [COMANDO] [opzioni]
+      ./run.sh help [COMANDO]      questo aiuto, o quello di un comando
+
+Comandi
+  controlla    anomalie del cartellino di un mese: timbrature, pause, buoni
+               pasto, richieste. È il comando predefinito, si può omettere.
+               Legge il portale; non scrive nel registro.
+  rendiconta   ore per giorno di un periodo: lavorate per la Scuola,
+               già dichiarate sui progetti e ancora libere, con i controlli.
+               Legge il portale e il registro. Con --proponi scrive nel
+               registro una proposta di ore per un progetto.
+  registra     gestisce il registro delle ore dichiarate (dati/registro.csv):
+               importa i timesheet consegnati, mostra i totali, conferma o
+               annulla le proposte. Non si collega al portale.
+
+Il ciclo tipico
+  1. ore già consegnate      ./run.sh registra importa FILE --progetto P --tipo sssa
+  2. ore da rendicontare     ./run.sh rendiconta --dal ... --al ... --proponi P --tipo sssa --ore 60
+                             correggi le righe «proposta» in dati/registro.csv, poi
+                             ./run.sh registra conferma --progetto P
+  3. verifica                ./run.sh rendiconta --mese 2026-11     (controlli)
+                             ./run.sh registra mostra --dal 2026-01-01   (totali)
+
+Esempi
+  ./run.sh                                 cartellino del mese corrente
+  ./run.sh --mese prec                     cartellino del mese precedente
+  ./run.sh rendiconta --mese 2026-11       ore di novembre
+  ./run.sh registra mostra                 totali del registro
+
+Dettagli di ogni comando:  ./run.sh help controlla | rendiconta | registra
+Codici di uscita: 0 tutto a posto, 1 problemi trovati, 2 esecuzione fallita.
+Documentazione completa: README.md
+"""
+
+COMANDI = ("controlla", "rendiconta", "registra")
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    # comandi: "controlla" (predefinito) e "rendiconta"
+    # aiuto generale: ./run.sh help | -h | --help ; ./run.sh help COMANDO
+    if argv and argv[0] in ("help", "aiuto", "-h", "--help"):
+        if len(argv) > 1 and argv[1] in COMANDI:
+            argv = [argv[1], "--help"]
+        else:
+            print(AIUTO, end="")
+            return 0
+    if argv and not argv[0].startswith("-") and argv[0] not in COMANDI:
+        print(f"ERRORE: comando «{argv[0]}» sconosciuto. Comandi: {', '.join(COMANDI)}.\n"
+              "Per l'aiuto: ./run.sh help", file=sys.stderr)
+        return 2
+    # comandi: "controlla" (predefinito), "rendiconta", "registra"
     if argv and argv[0] == "rendiconta":
         import rendiconta
         return rendiconta.main(argv[1:])
@@ -1238,19 +1306,31 @@ def main(argv=None) -> int:
         return registra.main(argv[1:])
     if argv and argv[0] == "controlla":
         argv = argv[1:]
-    ap = argparse.ArgumentParser(prog="run.sh [controlla]",
-                                 description="Scarica e analizza il cartellino StartWeb. "
-                                             "Per le ore da rendicontare: run.sh rendiconta --help")
+    ap = argparse.ArgumentParser(
+        prog="run.sh [controlla]", formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Scarica il cartellino di un mese e segnala le anomalie: timbrature mancanti,\n"
+                    "pause, buoni pasto, richieste non applicate, residui in scadenza.\n"
+                    "Il report HTML e il CSV vanno in dati/.",
+        epilog="esempi:\n"
+               "  ./run.sh                          mese corrente\n"
+               "  ./run.sh --mese prec              mese precedente\n"
+               "  ./run.sh --mese 2026-11 --no-apri\n"
+               "  ./run.sh --salva-credenziali      primo utilizzo: salva utente e password\n\n"
+               "codici di uscita: 0 nessun problema, 1 anomalie da sistemare, 2 esecuzione fallita.\n"
+               "Altri comandi: ./run.sh help")
     ap.add_argument("--mese", help="mese da analizzare: AAAA-MM, oppure \"prec\" per il mese precedente (predefinito: mese corrente)")
-    ap.add_argument("--utente", help="utente StartWeb (salvato in config.json)")
-    ap.add_argument("--iddip", type=int, help="ID dipendente StartWeb (salvato in config.json)")
-    ap.add_argument("--salva-credenziali", action="store_true",
+    gc = ap.add_argument_group("accesso al portale")
+    gc.add_argument("--salva-credenziali", action="store_true",
                     help="chiede utente e password, verifica il login e li salva nel portachiavi")
-    ap.add_argument("--da-cartella", type=Path,
+    gc.add_argument("--utente", help="utente StartWeb (salvato in config.json)")
+    gc.add_argument("--iddip", type=int, help="ID dipendente StartWeb (salvato in config.json)")
+    go = ap.add_argument_group("output")
+    go.add_argument("--no-apri", action="store_true", help="non aprire il report nel browser")
+    go.add_argument("--silenzioso", action="store_true", help="stampa solo errori e segnalazioni")
+    gt = ap.add_argument_group("per prove")
+    gt.add_argument("--da-cartella", type=Path,
                     help="analizza dati già scaricati (cartella con cartellino.json, richieste.json, ...)")
-    ap.add_argument("--oggi", help="data di riferimento AAAA-MM-GG (per test)")
-    ap.add_argument("--no-apri", action="store_true", help="non aprire il report nel browser")
-    ap.add_argument("--silenzioso", action="store_true", help="stampa solo errori e segnalazioni")
+    gt.add_argument("--oggi", help="data di riferimento AAAA-MM-GG")
     args = ap.parse_args(argv)
 
     oggi = dt.date.fromisoformat(args.oggi) if args.oggi else dt.date.today()

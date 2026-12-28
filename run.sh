@@ -4,8 +4,10 @@
 # e restituisce il codice di uscita dello script (0 ok, 1 errori nel cartellino,
 # 2 esecuzione fallita).
 #
-# Uso:  ./run.sh [opzioni di startweb_check.py]
-#       ./run.sh --mese prec --no-apri --silenzioso
+# Uso:  ./run.sh help                       elenco dei comandi
+#       ./run.sh [controlla] [opzioni]        anomalie del cartellino
+#       ./run.sh rendiconta [opzioni]         ore da rendicontare
+#       ./run.sh registra AZIONE [opzioni]    registro delle ore dichiarate
 
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -389,10 +389,30 @@ def seleziona_proposte(voci: list, progetto: str, dal: dt.date, al: dt.date) -> 
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="run.sh registra",
-                                 description="Registro delle ore dichiarate su progetti SSSA e attività private.")
-    sub = ap.add_subparsers(dest="azione", required=True)
-    pi = sub.add_parser("importa", help="importa un timesheet già consegnato")
+    rdf = argparse.RawDescriptionHelpFormatter
+    ap = argparse.ArgumentParser(
+        prog="run.sh registra", formatter_class=rdf,
+        description=f"Registro delle ore dichiarate su progetti SSSA e attività private:\n"
+                    f"  {FILE_REGISTRO}\n"
+                    "Lavora solo sul registro, non si collega al portale.\n"
+                    "Le ore proposte da «rendiconta --proponi» restano in stato «proposta»\n"
+                    "finché non le confermi o le annulli.",
+        epilog="esempi:\n"
+               "  ./run.sh registra importa timesheet.xls --progetto P --tipo privata\n"
+               "  ./run.sh registra mostra --dal 2026-01-01\n"
+               "  ./run.sh registra conferma --progetto P\n"
+               "  ./run.sh registra annulla --progetto P --dal 2026-12-01\n\n"
+               "Aiuto di un'azione: ./run.sh registra AZIONE --help")
+    sub = ap.add_subparsers(dest="azione", required=True, metavar="AZIONE", title="azioni")
+    pi = sub.add_parser("importa", help="importa un timesheet già consegnato (csv, xls, xlsx)",
+                        formatter_class=rdf,
+                        description="Legge un timesheet già consegnato e ne aggiunge le ore al registro.\n"
+                                    "Le ore dello stesso progetto nel periodo del file vengono sostituite.\n"
+                                    "Formati: griglia giorni x persone (serve --persona se ci sono più righe)\n"
+                                    "o time recording per work package.",
+                        epilog="esempi:\n"
+                               "  ./run.sh registra importa prospetto.csv --progetto P --tipo sssa --persona Rossi\n"
+                               "  ./run.sh registra importa time_sheet.xls --progetto P --tipo privata --prova")
     pi.add_argument("file", type=Path, help="timesheet .csv, .xls o .xlsx")
     pi.add_argument("--progetto", required=True, help="nome del progetto o incarico, es. CONTO-TERZI")
     pi.add_argument("--tipo", required=True, choices=TIPI,
@@ -400,13 +420,21 @@ def main(argv=None) -> int:
     pi.add_argument("--persona", help="testo per trovare la tua riga nelle griglie con più persone")
     pi.add_argument("--registro", type=Path, help=f"file del registro (predefinito: {FILE_REGISTRO})")
     pi.add_argument("--prova", action="store_true", help="mostra cosa importerebbe senza scrivere")
-    pm = sub.add_parser("mostra", help="totali per progetto e mese")
+    pm = sub.add_parser("mostra", help="totali per progetto e mese, con le proposte a parte",
+                        description="Stampa le ore del registro per tipo, progetto e mese, e il totale\n"
+                                    "di ogni progetto nel periodo. Le ore proposte compaiono come\n"
+                                    "«PROGETTO (proposta)».", formatter_class=rdf)
     pm.add_argument("--dal", help="AAAA-MM-GG")
     pm.add_argument("--al", help="AAAA-MM-GG")
     pm.add_argument("--registro", type=Path, help=f"file del registro (predefinito: {FILE_REGISTRO})")
-    for nome, aiuto in (("conferma", "rende definitive (dichiarate) le ore proposte di un progetto"),
-                        ("annulla", "elimina le ore proposte di un progetto")):
-        pc = sub.add_parser(nome, help=aiuto)
+    for nome, aiuto, descr in (
+            ("conferma", "rende definitive le ore proposte di un progetto",
+             "Le ore proposte del progetto (tutte, o solo nel periodo --dal/--al) diventano\n"
+             "ore dichiarate. Correggi prima a mano le righe «proposta» se serve."),
+            ("annulla", "elimina le ore proposte di un progetto",
+             "Toglie dal registro le ore proposte del progetto (tutte, o solo nel periodo\n"
+             "--dal/--al). Le ore già confermate non vengono toccate.")):
+        pc = sub.add_parser(nome, help=aiuto, description=descr, formatter_class=rdf)
         pc.add_argument("--progetto", required=True, help="progetto delle proposte")
         pc.add_argument("--dal", help="AAAA-MM-GG (predefinito: tutte le date)")
         pc.add_argument("--al", help="AAAA-MM-GG (predefinito: tutte le date)")

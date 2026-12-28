@@ -157,3 +157,22 @@ def test_novembre_come_voci_del_portale():
     assert (r["buoni_stimati"], r["buoni_portale"]) == (8, 7)
     assert any("Buoni pasto: il portale ne conta 7" in x for x in titoli(a, s.ATTENZIONE))
     assert not titoli(a, s.ERRORE)                 # i recuperi di dicembre non riguardano novembre
+
+
+def test_aiuto(capsys):
+    import pytest
+    for argv in (["help"], ["--help"], ["-h"], ["aiuto"]):
+        assert s.main(argv) == 0
+        out = capsys.readouterr().out
+        assert all(c in out for c in ("controlla", "rendiconta", "registra", "Il ciclo tipico"))
+    for comando in ("controlla", "rendiconta", "registra"):
+        with pytest.raises(SystemExit) as e:
+            s.main(["help", comando])
+        assert e.value.code == 0
+        out = capsys.readouterr().out
+        assert out.startswith("uso: run.sh") and "esempi:" in out and "opzioni" in out
+    with pytest.raises(SystemExit):
+        s.main(["registra", "conferma", "--help"])
+    assert "diventano" in capsys.readouterr().out
+    assert s.main(["pippo"]) == 2
+    assert "sconosciuto" in capsys.readouterr().err

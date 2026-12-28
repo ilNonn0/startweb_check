@@ -59,6 +59,8 @@ Su Windows basta cancellare la cartella del progetto e le attività pianificate.
 ## Uso
 
 ```bash
+./run.sh help              # elenco dei comandi, ciclo tipico ed esempi
+./run.sh help rendiconta   # tutte le opzioni di un comando (anche: ./run.sh rendiconta --help)
 ./run.sh                   # controllo del mese corrente
 ./run.sh --mese 2026-11    # controllo di un mese a scelta (AAAA-MM)
 ./run.sh --mese prec       # controllo del mese appena chiuso

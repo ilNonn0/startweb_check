@@ -798,20 +798,36 @@ def _data(s: str, nome: str) -> dt.date:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="run.sh rendiconta",
-                                 description="Ore per giorno da rendicontare su progetti SSSA e "
-                                             "disponibili per attività private.")
-    ap.add_argument("--dal", help="primo giorno, AAAA-MM-GG")
-    ap.add_argument("--al", help="ultimo giorno, AAAA-MM-GG (predefinito: ieri)")
-    ap.add_argument("--mese", help="in alternativa a --dal/--al: un mese intero, AAAA-MM")
-    ap.add_argument("--profilo", type=Path, help=f"profilo orario YAML (predefinito: {FILE_PROFILO})")
-    ap.add_argument("--registro", type=Path,
-                    help=f"registro delle ore dichiarate (predefinito: {reg.FILE_REGISTRO}, se esiste)")
-    ap.add_argument("--senza-registro", action="store_true", help="ignora il registro")
-    gp = ap.add_argument_group("proposta di rendicontazione")
-    gp.add_argument("--proponi", metavar="PROGETTO", help="propone le ore da rendicontare su un progetto")
-    gp.add_argument("--tipo", choices=reg.TIPI, help="sssa (progetto della Scuola) o privata (incarico esterno)")
-    gp.add_argument("--ore", help="ore totali da proporre, es. 60 o 60:30")
+    ap = argparse.ArgumentParser(
+        prog="run.sh rendiconta", formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Per ogni giorno del periodo: ore lavorate per la Scuola, ore già dichiarate\n"
+                    "sui progetti (dal registro) e ore ancora libere, per progetti SSSA e\n"
+                    "attività private, con i controlli sul registro. Report HTML e CSV in dati/.\n\n"
+                    "Con --proponi distribuisce le ore di un progetto sui giorni liberi e le scrive\n"
+                    "nel registro come «proposta»: si controllano, si correggono e si confermano\n"
+                    "con ./run.sh registra conferma.",
+        epilog="esempi:\n"
+               "  ./run.sh rendiconta --mese 2026-11\n"
+               "  ./run.sh rendiconta --dal 2026-09-01 --al 2026-12-31\n"
+               "  ./run.sh rendiconta --mese 2026-11 --proponi P --tipo sssa --ore 20 --prova\n"
+               "  ./run.sh rendiconta --dal 2026-09-01 --al 2026-12-31 --proponi P --tipo privata \\\n"
+               "      --ore 60 --max-giorno 4 --giorni liberi --attivita WP7\n"
+               "  ./run.sh registra conferma --progetto P      dopo aver controllato la proposta\n\n"
+               "codici di uscita: 0 nessun errore, 1 errori nel registro, 2 esecuzione fallita.")
+    gper = ap.add_argument_group("periodo (obbligatorio: --mese oppure --dal)")
+    gper.add_argument("--mese", help="un mese intero, AAAA-MM")
+    gper.add_argument("--dal", help="primo giorno, AAAA-MM-GG")
+    gper.add_argument("--al", help="ultimo giorno, AAAA-MM-GG (predefinito: ieri)")
+    gfile = ap.add_argument_group("profilo e registro")
+    gfile.add_argument("--profilo", type=Path, help=f"profilo orario YAML (predefinito: {FILE_PROFILO})")
+    gfile.add_argument("--registro", type=Path,
+                       help=f"registro delle ore dichiarate (predefinito: {reg.FILE_REGISTRO}, se esiste)")
+    gfile.add_argument("--senza-registro", action="store_true", help="ignora il registro")
+    gp = ap.add_argument_group("proposta di rendicontazione (scrive nel registro)")
+    gp.add_argument("--proponi", metavar="PROGETTO", help="progetto su cui proporre le ore, scritto come nel registro")
+    gp.add_argument("--tipo", choices=reg.TIPI,
+                    help="obbligatoria con --proponi: sssa (progetto della Scuola) o privata (incarico esterno)")
+    gp.add_argument("--ore", help="obbligatoria con --proponi: ore totali da proporre, es. 60 o 60:30")
     gp.add_argument("--strategia", choices=("uniforme", "riempi"), default="uniforme",
                     help="uniforme: ore distribuite in modo omogeneo nel periodo (predefinita); "
                          "riempi: dal primo giorno disponibile in avanti")
@@ -824,11 +840,15 @@ def main(argv=None) -> int:
                     help="per i progetti sssa: solo ore ordinarie, senza eccedenze")
     gp.add_argument("--attivita", default="", help="attività o work package da scrivere nel registro")
     gp.add_argument("--prova", action="store_true", help="mostra la proposta senza scriverla nel registro")
-    ap.add_argument("--aggiorna", action="store_true", help="riscarica anche i mesi già chiusi")
-    ap.add_argument("--offline", action="store_true", help="usa solo i dati già salvati, senza login")
-    ap.add_argument("--oggi", help="data di riferimento AAAA-MM-GG (per test)")
-    ap.add_argument("--no-apri", action="store_true", help="non aprire il report nel browser")
-    ap.add_argument("--silenzioso", action="store_true", help="niente riepilogo a terminale")
+    gd = ap.add_argument_group("dati dal portale")
+    gd.add_argument("--aggiorna", action="store_true",
+                    help="riscarica anche i mesi già chiusi (per esempio dopo una correzione sul portale)")
+    gd.add_argument("--offline", action="store_true", help="usa solo i dati già salvati, senza login")
+    go = ap.add_argument_group("output")
+    go.add_argument("--no-apri", action="store_true", help="non aprire il report nel browser")
+    go.add_argument("--silenzioso", action="store_true", help="niente riepilogo a terminale")
+    gt = ap.add_argument_group("per prove")
+    gt.add_argument("--oggi", help="data di riferimento AAAA-MM-GG")
     args = ap.parse_args(argv)
 
     try:
