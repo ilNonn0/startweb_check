@@ -12,6 +12,11 @@ Uso (attraverso run.sh):
     ./run.sh registra importa FILE --progetto CONTO-TERZI --tipo sssa --persona "Rossi"
     ./run.sh registra importa FILE.xls --progetto PROGETTO-UE --tipo privata
     ./run.sh registra mostra [--dal AAAA-MM-GG] [--al AAAA-MM-GG]
+    ./run.sh registra conferma --progetto NOME [--dal ...] [--al ...]   # proposte -> dichiarate
+    ./run.sh registra annulla --progetto NOME [--dal ...] [--al ...]    # elimina le proposte
+
+Ogni voce ha uno stato: vuoto (ore dichiarate) oppure «proposta» (ore suggerite da
+«rendiconta --proponi», da controllare e poi confermare o annullare).
 
 Formati importabili:
   - griglia mensile per persona (CSV, XLS o XLSX): una riga di intestazione del mese
@@ -37,7 +42,8 @@ from typing import Optional
 import startweb_check as sw
 
 FILE_REGISTRO = sw.CARTELLA_DATI / "registro.csv"
-CAMPI = ["data", "progetto", "tipo", "ore", "attivita", "fonte", "nota"]
+CAMPI = ["data", "progetto", "tipo", "ore", "attivita", "fonte", "nota", "stato"]
+PROPOSTA = "proposta"
 TIPI = ("sssa", "privata")
 
 MESI = {"gen": 1, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mag": 5, "may": 5, "giu": 6, "jun": 6,
@@ -54,10 +60,15 @@ class Voce:
     attivita: str = ""
     fonte: str = ""
     nota: str = ""
+    stato: str = ""      # "" = dichiarata, "proposta" = da confermare
+
+    @property
+    def proposta(self) -> bool:
+        return self.stato == PROPOSTA
 
     def riga(self) -> list:
         return [self.data.isoformat(), self.progetto, self.tipo, sw.hm(self.minuti),
-                self.attivita, self.fonte, self.nota]
+                self.attivita, self.fonte, self.nota, self.stato]
 
 
 # --------------------------------------------------------------------------
@@ -90,9 +101,14 @@ def leggi_registro(percorso: Path = None) -> list:
             tipo = (r.get("tipo") or "").strip().lower()
             if tipo not in TIPI:
                 raise ValueError(f"tipo «{tipo}» (usa sssa o privata)")
+            stato = (r.get("stato") or "").strip().lower()
+            if stato in ("dichiarata", "confermata"):
+                stato = ""
+            if stato not in ("", PROPOSTA):
+                raise ValueError(f"stato «{stato}» (lascia vuoto oppure scrivi {PROPOSTA})")
             voci.append(Voce(dt.date.fromisoformat(r["data"].strip()), r["progetto"].strip(), tipo,
                              leggi_ore(r["ore"]), (r.get("attivita") or "").strip(),
-                             (r.get("fonte") or "").strip(), (r.get("nota") or "").strip()))
+                             (r.get("fonte") or "").strip(), (r.get("nota") or "").strip(), stato))
         except (KeyError, ValueError, AttributeError) as ex:
             raise sw.StartWebError(f"{percorso.name}, riga {n}: valore non valido ({ex}).")
     return voci
@@ -104,7 +120,8 @@ def scrivi_registro(voci: list, percorso: Path = None) -> None:
     voci = sorted(voci, key=lambda v: (v.data, v.tipo, v.progetto, v.attivita))
     with open(percorso, "w", encoding="utf-8", newline="") as f:
         f.write("# Registro delle ore dichiarate. tipo: sssa (progetti della Scuola) o privata\n"
-                "# (incarichi esterni). ore: 4, 4:30 o 4,5. Le righe con # sono commenti.\n")
+                "# (incarichi esterni). ore: 4, 4:30 o 4,5. stato: vuoto = dichiarata,\n"
+                "# proposta = da confermare (registra conferma). Le righe con # sono commenti.\n")
         w = csv.writer(f, delimiter=";")
         w.writerow(CAMPI)
         for v in voci:
@@ -339,7 +356,7 @@ def riepilogo(voci: list) -> str:
         return "Registro vuoto."
     per = {}
     for v in voci:
-        k = (v.tipo, v.progetto, v.data.year, v.data.month)
+        k = (v.tipo, v.progetto + (" (proposta)" if v.proposta else ""), v.data.year, v.data.month)
         per[k] = per.get(k, 0) + v.minuti
     righe = [f"{'tipo':<8} {'progetto':<20} {'mese':<15} {'ore':>8}"]
     tot = {}
@@ -349,7 +366,13 @@ def riepilogo(voci: list) -> str:
     righe.append("")
     for (tipo, prog), minuti in sorted(tot.items()):
         righe.append(f"{tipo:<8} {prog:<20} {'totale':<15} {sw.hm(minuti):>8}")
+    if any(v.proposta for v in voci):
+        righe += ["", "Le voci «(proposta)» vanno confermate con: ./run.sh registra conferma --progetto NOME"]
     return "\n".join(righe)
+
+
+def seleziona_proposte(voci: list, progetto: str, dal: dt.date, al: dt.date) -> list:
+    return [v for v in voci if v.proposta and v.progetto == progetto and dal <= v.data <= al]
 
 
 def main(argv=None) -> int:
@@ -368,6 +391,13 @@ def main(argv=None) -> int:
     pm.add_argument("--dal", help="AAAA-MM-GG")
     pm.add_argument("--al", help="AAAA-MM-GG")
     pm.add_argument("--registro", type=Path, help=f"file del registro (predefinito: {FILE_REGISTRO})")
+    for nome, aiuto in (("conferma", "rende definitive (dichiarate) le ore proposte di un progetto"),
+                        ("annulla", "elimina le ore proposte di un progetto")):
+        pc = sub.add_parser(nome, help=aiuto)
+        pc.add_argument("--progetto", required=True, help="progetto delle proposte")
+        pc.add_argument("--dal", help="AAAA-MM-GG (predefinito: tutte le date)")
+        pc.add_argument("--al", help="AAAA-MM-GG (predefinito: tutte le date)")
+        pc.add_argument("--registro", type=Path, help=f"file del registro (predefinito: {FILE_REGISTRO})")
     args = ap.parse_args(argv)
 
     try:
@@ -376,6 +406,25 @@ def main(argv=None) -> int:
             dal = dt.date.fromisoformat(args.dal) if args.dal else dt.date.min
             al = dt.date.fromisoformat(args.al) if args.al else dt.date.max
             print(riepilogo([v for v in registro if dal <= v.data <= al]))
+            return 0
+        if args.azione in ("conferma", "annulla"):
+            dal = dt.date.fromisoformat(args.dal) if args.dal else dt.date.min
+            al = dt.date.fromisoformat(args.al) if args.al else dt.date.max
+            scelte = seleziona_proposte(registro, args.progetto.strip(), dal, al)
+            if not scelte:
+                print(f"Nessuna proposta di {args.progetto} nel registro"
+                      + (" per il periodo indicato." if args.dal or args.al else "."))
+                return 0
+            totale = sw.hm(sum(v.minuti for v in scelte))
+            if args.azione == "conferma":
+                for v in scelte:
+                    v.stato = ""
+                scrivi_registro(registro, args.registro)
+                print(f"Confermate {len(scelte)} voci di {args.progetto} ({totale} ore): ora sono ore dichiarate.")
+            else:
+                scelte_id = {id(v) for v in scelte}
+                scrivi_registro([v for v in registro if id(v) not in scelte_id], args.registro)
+                print(f"Eliminate {len(scelte)} voci proposte di {args.progetto} ({totale} ore).")
             return 0
         if not args.file.exists():
             raise sw.StartWebError(f"File non trovato: {args.file}")

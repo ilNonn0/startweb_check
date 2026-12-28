@@ -198,9 +198,11 @@ class GiornoOre:
     private: Optional[int] = None   # ore indicative per attività private (None = senza tetto)
     note: list = field(default_factory=list)
     # dal registro delle ore dichiarate
-    dich_sssa: int = 0
+    dich_sssa: int = 0              # dichiarate + proposte (occupano comunque le ore)
     dich_private: int = 0
-    progetti: list = field(default_factory=list)     # [(progetto, tipo, minuti)]
+    prop_sssa: int = 0              # di cui proposte, da confermare
+    prop_private: int = 0
+    progetti: list = field(default_factory=list)     # [(etichetta, tipo, minuti)]; etichetta con «(proposta)»
     problemi: list = field(default_factory=list)     # [(livello, testo)]
 
     @property
@@ -297,11 +299,13 @@ def applica_registro(giorni: list, voci: list, prof: Profilo) -> list:
         if g is None:
             fuori.append(v)
             continue
-        g.progetti.append((v.progetto, v.tipo, v.minuti))
+        g.progetti.append((v.progetto + (" (proposta)" if v.proposta else ""), v.tipo, v.minuti))
         if v.tipo == "sssa":
             g.dich_sssa += v.minuti
+            g.prop_sssa += v.minuti if v.proposta else 0
         else:
             g.dich_private += v.minuti
+            g.prop_private += v.minuti if v.proposta else 0
     for g in giorni:
         if not g.progetti:
             continue
@@ -335,6 +339,149 @@ def per_progetto(giorni: list) -> list:
             k = (t, p, g.data.year, g.data.month)
             tot[k] = tot.get(k, 0) + m
     return [(*k, v) for k, v in sorted(tot.items())]
+
+
+# --------------------------------------------------------------------------
+# Proposta di rendicontazione
+# --------------------------------------------------------------------------
+
+GIORNI_BREVI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
+
+
+@dataclass
+class Proposta:
+    progetto: str
+    tipo: str
+    richieste: int
+    voci: list = field(default_factory=list)
+    giorni_utili: int = 0
+    disponibili: int = 0
+    sostituite: int = 0
+
+    @property
+    def proposte(self) -> int:
+        return sum(v.minuti for v in self.voci)
+
+
+def filtro_giorni(testo: Optional[str]):
+    """'lun,mer,ven', 'lavorativi', 'liberi' o combinazioni -> funzione GiornoOre -> bool."""
+    if not testo:
+        return lambda g: True
+    settimana, categorie = set(), set()
+    for parola in (x.strip().lower() for x in testo.split(",") if x.strip()):
+        parola = unicodedata.normalize("NFKD", parola).encode("ascii", "ignore").decode()
+        if parola[:3] in GIORNI_BREVI:
+            settimana.add(GIORNI_BREVI.index(parola[:3]))
+        elif parola in ("lavorativi", "liberi"):
+            categorie.add(parola)
+        else:
+            raise sw.StartWebError(f"--giorni: «{parola}» non valido (usa lun..dom, lavorativi, liberi).")
+
+    def ok(g) -> bool:
+        if settimana and g.data.weekday() not in settimana:
+            return False
+        if categorie and ("lavorativi" if g.lavorate else "liberi") not in categorie:
+            return False
+        return True
+    return ok
+
+
+def capacita(g: GiornoOre, tipo: str, prof: Profilo, max_giorno: Optional[int], solo_ordinarie: bool,
+             progetto: str = "") -> int:
+    """Minuti ancora proponibili nel giorno per il progetto. Il massimo giornaliero comprende
+    le ore già dichiarate sullo stesso progetto in quel giorno."""
+    if not g.elaborato:
+        return 0
+    if tipo == "sssa":
+        base = (g.ordinarie if solo_ordinarie else g.lavorate) - g.dich_sssa
+    elif prof.limite_privato is not None:
+        base = prof.limite_privato - g.lavorate - g.dich_private
+    else:
+        base = max_giorno - g.dich_private      # max_giorno obbligatorio senza tetto
+    if max_giorno is not None:
+        gia = sum(m for p, _, m in g.progetti if p == progetto)
+        base = min(base, max_giorno - gia)
+    return max(0, base)
+
+
+def distribuisci(capacita_unita: list, unita: int, strategia: str) -> list:
+    """Distribuisce `unita` blocchi sui giorni senza superarne la capacità.
+    uniforme: stesso numero di blocchi al giorno, quelli in più sparsi nel periodo;
+    riempi: dal primo giorno in avanti, ogni giorno fino alla sua capacità."""
+    n = len(capacita_unita)
+    assegnati = [0] * n
+    resto = unita
+    if strategia == "riempi":
+        for i in range(n):
+            presi = min(capacita_unita[i], resto)
+            assegnati[i], resto = presi, resto - presi
+        return assegnati
+    livello = 0
+    while resto > 0:
+        candidati = [i for i in range(n) if capacita_unita[i] > livello]
+        if not candidati:
+            break
+        if len(candidati) <= resto:
+            for i in candidati:
+                assegnati[i] += 1
+            resto -= len(candidati)
+            livello += 1
+        else:
+            m = len(candidati)
+            for j in range(resto):                      # blocchi rimasti, distanziati nel periodo
+                assegnati[candidati[int((j + 0.5) * m / resto)]] += 1
+            resto = 0
+    return assegnati
+
+
+def proponi(giorni: list, prof: Profilo, progetto: str, tipo: str, minuti: int, blocco: int = 60,
+            max_giorno: Optional[int] = None, strategia: str = "uniforme", filtro=None,
+            solo_ordinarie: bool = False, attivita: str = "", oggi: dt.date = None) -> Proposta:
+    """Propone una rendicontazione di `minuti` sul progetto, nei giorni con ore disponibili
+    (al netto del registro), a blocchi di `blocco` minuti."""
+    if tipo == "privata" and prof.limite_privato is None and max_giorno is None:
+        raise sw.StartWebError("Senza tetto per le attività private indica --max-giorno "
+                               "(ore massime al giorno sull'incarico).")
+    if blocco <= 0 or minuti <= 0:
+        raise sw.StartWebError("--ore e --blocco devono essere maggiori di zero.")
+    filtro = filtro or (lambda g: True)
+    utili = [g for g in giorni if filtro(g)]
+    cap = [capacita(g, tipo, prof, max_giorno, solo_ordinarie, progetto) // blocco for g in utili]
+    unita = round(minuti / blocco)
+    assegnati = distribuisci(cap, unita, strategia)
+    fonte = f"proposta {(oggi or dt.date.today()).isoformat()}"
+    p = Proposta(progetto, tipo, minuti, giorni_utili=sum(1 for c in cap if c),
+                 disponibili=sum(cap) * blocco)
+    p.voci = [reg.Voce(g.data, progetto, tipo, a * blocco, attivita, fonte, "", reg.PROPOSTA)
+              for g, a in zip(utili, assegnati) if a]
+    return p
+
+
+def testo_proposta(p: Proposta, blocco: int, strategia: str, max_giorno: Optional[int], prova: bool,
+                   file_registro: Path) -> str:
+    righe = [f"PROPOSTA per {p.progetto} ({p.tipo}): richieste {sw.hm(p.richieste)}, "
+             f"proposte {sw.hm(p.proposte)} su {len(p.voci)} giorni "
+             f"(strategia {strategia}, blocchi da {sw.hm(blocco)}"
+             + (f", max {sw.hm(max_giorno)} al giorno" if max_giorno else "") + ")"]
+    if p.sostituite:
+        righe.append(f"Sostituite {p.sostituite} voci della proposta precedente di {p.progetto}.")
+    mesi = {}
+    for v in p.voci:
+        mesi[(v.data.year, v.data.month)] = mesi.get((v.data.year, v.data.month), 0) + v.minuti
+    for (a, m), minuti in sorted(mesi.items()):
+        righe.append(f"  {sw.NOMI_MESI[m - 1]} {a}: {sw.hm(minuti)}")
+    if p.proposte < p.richieste:
+        righe.append(f"ATTENZIONE: nel periodo ci sono solo {sw.hm(p.disponibili)} disponibili "
+                     f"(a blocchi da {sw.hm(blocco)}): mancano {sw.hm(p.richieste - p.proposte)}. "
+                     "Allarga il periodo o i giorni ammessi, oppure riduci il blocco.")
+    elif p.proposte != p.richieste:
+        righe.append(f"Nota: {sw.hm(p.richieste)} arrotondate a blocchi da {sw.hm(blocco)}.")
+    if prova:
+        righe.append("(--prova: registro non modificato)")
+    elif p.voci:
+        righe.append(f"Scritte nel registro ({file_registro}) con stato «proposta»: controllale e "
+                     f"modificale, poi  ./run.sh registra conferma --progetto {p.progetto}")
+    return "\n".join(righe)
 
 
 def problemi(giorni: list) -> list:
@@ -432,8 +579,10 @@ def riepiloga(giorni: list) -> dict:
         "private_liberi": None if any(g.private is None for g in el)
         else sum(g.private for g in el if not g.lavorate),
         "liberi": sum(1 for g in el if not g.lavorate),
-        "dich_sssa": sum(g.dich_sssa for g in giorni),
-        "dich_private": sum(g.dich_private for g in giorni),
+        "dich_sssa": sum(g.dich_sssa - g.prop_sssa for g in giorni),
+        "dich_private": sum(g.dich_private - g.prop_private for g in giorni),
+        "prop_sssa": sum(g.prop_sssa for g in giorni),
+        "prop_private": sum(g.prop_private for g in giorni),
         "residue_sssa": sum(g.residue_sssa for g in el),
     }
 
@@ -462,8 +611,10 @@ def testo_console(giorni, prof, dal, al) -> str:
     righe += ["", f"Totale: SSSA {sw.hm(t['lavorate'])} in {t['con_lavoro']} giorni "
                   f"(sede {t['sede']}, lavoro agile {t['agile']}, missione {t['missione']}); {priv(t)}"]
     if any(g.progetti for g in giorni):
-        righe += ["", f"Registro: dichiarate {sw.hm(t['dich_sssa'])} su progetti SSSA "
-                      f"(residue {sw.hm(t['residue_sssa'])}) e {sw.hm(t['dich_private'])} su attività private"]
+        prop = lambda k: f" + {sw.hm(t[k])} proposte" if t[k] else ""    # noqa: E731
+        righe += ["", f"Registro: dichiarate {sw.hm(t['dich_sssa'])}{prop('prop_sssa')} su progetti SSSA "
+                      f"(residue {sw.hm(t['residue_sssa'])}) e {sw.hm(t['dich_private'])}{prop('prop_private')} "
+                      "su attività private"]
         for tipo, prog, a, m, minuti in per_progetto(giorni):
             righe.append(f"  {tipo:<8} {prog:<20} {sw.NOMI_MESI[m - 1]} {a}: {sw.hm(minuti)}")
         pr = problemi(giorni)
@@ -503,8 +654,16 @@ def report_html(giorni, prof, dal, al, oggi) -> str:
     if con_registro:
         out.append("<div class='kpi'>"
                    f"<div>Dichiarate SSSA<b>{sw.hm(t['dich_sssa'])}</b></div>"
-                   f"<div>Residue SSSA<b>{sw.hm(t['residue_sssa'])}</b></div>"
-                   f"<div>Dichiarate private<b>{sw.hm(t['dich_private'])}</b></div></div>")
+                   + (f"<div>Proposte SSSA<b>{sw.hm(t['prop_sssa'])}</b></div>" if t["prop_sssa"] else "")
+                   + f"<div>Residue SSSA<b>{sw.hm(t['residue_sssa'])}</b></div>"
+                   f"<div>Dichiarate private<b>{sw.hm(t['dich_private'])}</b></div>"
+                   + (f"<div>Proposte private<b>{sw.hm(t['prop_private'])}</b></div>" if t["prop_private"] else "")
+                   + "</div>")
+        if t["prop_sssa"] or t["prop_private"]:
+            out.append("<div class='seg ATTENZIONE'><p><b>Ci sono ore proposte da confermare.</b> "
+                       "Controlla le righe «(proposta)» qui sotto e nel registro (dati/registro.csv), "
+                       "modifica o cancella quelle che non vanno, poi conferma con "
+                       "<code>./run.sh registra conferma --progetto NOME</code>.</p></div>")
         pr = problemi(giorni)
         out.append("<h2>Controlli sul registro</h2>")
         if not pr:
@@ -616,6 +775,20 @@ def main(argv=None) -> int:
     ap.add_argument("--registro", type=Path,
                     help=f"registro delle ore dichiarate (predefinito: {reg.FILE_REGISTRO}, se esiste)")
     ap.add_argument("--senza-registro", action="store_true", help="ignora il registro")
+    gp = ap.add_argument_group("proposta di rendicontazione")
+    gp.add_argument("--proponi", metavar="PROGETTO", help="propone le ore da rendicontare su un progetto")
+    gp.add_argument("--tipo", choices=reg.TIPI, help="sssa (progetto della Scuola) o privata (incarico esterno)")
+    gp.add_argument("--ore", help="ore totali da proporre, es. 60 o 60:30")
+    gp.add_argument("--strategia", choices=("uniforme", "riempi"), default="uniforme",
+                    help="uniforme: ore distribuite in modo omogeneo nel periodo (predefinita); "
+                         "riempi: dal primo giorno disponibile in avanti")
+    gp.add_argument("--blocco", default="1:00", help="unità minima per giorno (predefinito 1:00)")
+    gp.add_argument("--max-giorno", help="ore massime al giorno sul progetto, es. 4")
+    gp.add_argument("--giorni", help="giorni ammessi: lun,mar,... e/o lavorativi, liberi")
+    gp.add_argument("--solo-ordinarie", action="store_true",
+                    help="per i progetti sssa: solo ore ordinarie, senza eccedenze")
+    gp.add_argument("--attivita", default="", help="attività o work package da scrivere nel registro")
+    gp.add_argument("--prova", action="store_true", help="mostra la proposta senza scriverla nel registro")
     ap.add_argument("--aggiorna", action="store_true", help="riscarica anche i mesi già chiusi")
     ap.add_argument("--offline", action="store_true", help="usa solo i dati già salvati, senza login")
     ap.add_argument("--oggi", help="data di riferimento AAAA-MM-GG (per test)")
@@ -640,7 +813,28 @@ def main(argv=None) -> int:
         cartellini = ottieni_cartellini(mesi_periodo(dal, al), oggi, args.aggiorna, args.offline, log)
         giorni = calcola_periodo(cartellini, prof, dal, al, oggi)
         voci = [] if args.senza_registro else reg.leggi_registro(args.registro)
-        applica_registro(giorni, [v for v in voci if dal <= v.data <= al], prof)
+        nel_periodo = lambda vv: [v for v in vv if dal <= v.data <= al]    # noqa: E731
+        proposta = None
+        if args.proponi:
+            if args.senza_registro:
+                raise sw.StartWebError("--proponi usa il registro: togli --senza-registro.")
+            if not args.tipo or not args.ore:
+                raise sw.StartWebError("Con --proponi indica anche --tipo (sssa o privata) e --ore.")
+            progetto = args.proponi.strip()
+            vecchie = {id(v) for v in reg.seleziona_proposte(voci, progetto, dal, al)}
+            voci = [v for v in voci if id(v) not in vecchie]
+            applica_registro(giorni, nel_periodo(voci), prof)
+            blocco = reg.leggi_ore(args.blocco)
+            max_giorno = reg.leggi_ore(args.max_giorno) if args.max_giorno else None
+            proposta = proponi(giorni, prof, progetto, args.tipo, reg.leggi_ore(args.ore), blocco,
+                               max_giorno, args.strategia, filtro_giorni(args.giorni),
+                               args.solo_ordinarie, args.attivita.strip(), oggi)
+            proposta.sostituite = len(vecchie)
+            voci = voci + proposta.voci
+            if not args.prova:
+                reg.scrivi_registro(voci, args.registro)
+            giorni = calcola_periodo(cartellini, prof, dal, al, oggi)     # report con la proposta
+        applica_registro(giorni, nel_periodo(voci), prof)
     except sw.StartWebError as ex:
         print(f"ERRORE: {ex}", file=sys.stderr)
         return 2
@@ -656,6 +850,9 @@ def main(argv=None) -> int:
     f_html, f_csv = base.with_suffix(".html"), base.with_suffix(".csv")
     f_html.write_text(report_html(giorni, prof, dal, al, oggi), encoding="utf-8")
     scrivi_csv(giorni, f_csv)
+    if proposta is not None:
+        print(testo_proposta(proposta, blocco, args.strategia, max_giorno, args.prova,
+                             Path(args.registro or reg.FILE_REGISTRO)) + "\n")
     if not args.silenzioso:
         print(testo_console(giorni, prof, dal, al))
     print(f"\nReport: {f_html}\nCSV:    {f_csv}")

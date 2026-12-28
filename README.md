@@ -66,6 +66,8 @@ Su Windows basta cancellare la cartella del progetto e le attività pianificate.
 ./run.sh rendiconta --mese 2026-11  # ore SSSA e private per giorno (vedi sotto)
 ./run.sh registra importa FILE --progetto X --tipo sssa   # timesheet nel registro (vedi sotto)
 ./run.sh registra mostra           # ore dichiarate per progetto e mese
+./run.sh rendiconta --mese 2026-11 --proponi X --tipo sssa --ore 20   # proposta da confermare (vedi sotto)
+./run.sh registra conferma --progetto X   # rende definitive le ore proposte
 ```
 
 Tutto ciò che lo script produce finisce nella sottocartella `dati/` del progetto, esclusa da git (per usare un'altra cartella imposta `STARTWEB_DIR`):
@@ -196,9 +198,10 @@ Il registro (`dati/registro.csv`) raccoglie le ore già dichiarate:
 Si alimenta con il comando `registra`, che importa i timesheet già consegnati. Si può anche correggere a mano: è un CSV con il punto e virgola, apribile con Excel. `rendiconta` lo legge da solo, se esiste.
 
 ```
-data;progetto;tipo;ore;attivita;fonte;nota
-2026-10-01;CONTO-TERZI;sssa;3:00;;prospetto_ore.csv;
-2026-10-01;PROGETTO-UE;privata;2:00;WP7;time_sheet.xls;
+data;progetto;tipo;ore;attivita;fonte;nota;stato
+2026-10-01;CONTO-TERZI;sssa;3:00;;prospetto_ore.csv;;
+2026-10-01;PROGETTO-UE;privata;2:00;WP7;time_sheet.xls;;
+2026-11-03;CONTO-TERZI;sssa;2:00;;proposta 2026-12-28;;proposta
 ```
 
 | Colonna | Contenuto |
@@ -210,20 +213,25 @@ data;progetto;tipo;ore;attivita;fonte;nota
 | `attivita` | facoltativa: work package o attività (riempita dall'importazione per WP) |
 | `fonte` | facoltativa: file da cui è stata importata la riga |
 | `nota` | facoltativa |
+| `stato` | vuota per le ore dichiarate, `proposta` per le ore proposte da `rendiconta --proponi` e non ancora confermate |
 
-Le righe che iniziano con `#` sono commenti.
+Le righe che iniziano con `#` sono commenti. I registri creati con le versioni precedenti, senza la colonna `stato`, restano validi.
 
 ### Il comando `registra`
 
 ```bash
 ./run.sh registra importa FILE --progetto NOME --tipo sssa|privata [--persona TESTO] [--prova]
 ./run.sh registra mostra [--dal AAAA-MM-GG] [--al AAAA-MM-GG]
+./run.sh registra conferma --progetto NOME [--dal AAAA-MM-GG] [--al AAAA-MM-GG]
+./run.sh registra annulla --progetto NOME [--dal AAAA-MM-GG] [--al AAAA-MM-GG]
 ```
 
 | Azione | Cosa fa |
 |---|---|
 | `importa` | legge un timesheet già consegnato e ne aggiunge le ore al registro |
-| `mostra` | stampa le ore del registro per tipo, progetto e mese, con i totali per progetto |
+| `mostra` | stampa le ore del registro per tipo, progetto e mese, con i totali per progetto; le ore proposte compaiono a parte, come «NOME (proposta)» |
+| `conferma` | rende definitive le ore proposte per il progetto (tutte, o solo quelle nel periodo indicato) |
+| `annulla` | toglie dal registro le ore proposte per il progetto (tutte, o solo quelle nel periodo indicato); le ore già confermate non vengono toccate |
 
 Opzioni di `importa`:
 
@@ -256,7 +264,7 @@ Esempi:
 
 **Importazioni ripetute.** Importare di nuovo un timesheet, per esempio dopo una correzione, **sostituisce** le voci di quel progetto nel periodo coperto dal file, invece di duplicarle. Le voci degli altri progetti, e quelle dello stesso progetto fuori da quel periodo, restano invariate.
 
-Codici di uscita: `0` importazione riuscita, `2` file non trovato, formato non riconosciuto, persona non trovata o registro non leggibile.
+Codici di uscita: `0` operazione riuscita, `2` file non trovato, formato non riconosciuto, persona non trovata o registro non leggibile.
 
 ### Controlli in `rendiconta`
 
@@ -271,6 +279,50 @@ Quando il registro esiste, `rendiconta` mostra per ogni giorno le ore dichiarate
 | informazione | ore dichiarate in giorni non ancora elaborati dal portale |
 
 In caso di errori `rendiconta` esce con codice `1`. Le ore private nei giorni liberi (weekend, festivi, ferie) sono sempre ammesse; il tetto prudenziale si può togliere dal profilo. Con `--senza-registro`, `rendiconta` ignora il registro.
+
+Le ore proposte e non ancora confermate occupano già le ore del giorno: entrano nei controlli e nelle ore residue, ma nel riepilogo sono contate a parte e il report le segnala come da confermare.
+
+### Proposta di rendicontazione
+
+Dati un periodo, un progetto e un numero di ore, `rendiconta --proponi` distribuisce le ore sui giorni in cui c'è spazio, tenendo conto del cartellino e di quanto è già nel registro. La proposta finisce nel registro con stato `proposta`: la controlli, la modifichi a mano se serve, poi la confermi.
+
+```bash
+./run.sh rendiconta --dal AAAA-MM-GG --al AAAA-MM-GG --proponi NOME --tipo sssa|privata --ore ORE [opzioni]
+```
+
+| Opzione | Effetto |
+|---|---|
+| `--proponi NOME` | progetto da rendicontare, scritto come nel registro |
+| `--tipo sssa\|privata` | obbligatoria: ore della Scuola o attività privata |
+| `--ore ORE` | obbligatoria: ore totali da distribuire nel periodo (`60`, `60:30`, `60,5`) |
+| `--strategia uniforme\|riempi` | `uniforme` (predefinita) distribuisce le ore in modo il più possibile uguale fra i giorni; `riempi` riempie i giorni in ordine dal primo |
+| `--blocco DURATA` | unità minima per giorno, predefinita `1:00`; con `0:30` si usano anche le mezz'ore |
+| `--max-giorno DURATA` | massimo per giorno su questo progetto, comprese le ore che il progetto ha già nel registro in quel giorno |
+| `--giorni ELENCO` | solo alcuni giorni: `lun,mer`, `lavorativi` (con lavoro per la Scuola) o `liberi` (weekend, festivi, ferie) |
+| `--solo-ordinarie` | solo `sssa`: usa le ore ordinarie, senza le eccedenze |
+| `--attivita TESTO` | testo per la colonna `attivita`, per esempio un work package |
+| `--prova` | mostra la proposta senza scriverla nel registro |
+
+Ore disponibili per giorno:
+- `sssa`: ore lavorate per la Scuola (o solo le ordinarie con `--solo-ordinarie`) meno le ore già dichiarate su progetti SSSA. Nessuna ora nei giorni senza lavoro per la Scuola.
+- `privata`: il tetto prudenziale del profilo meno le ore lavorate per la Scuola e le ore private già dichiarate. Nei giorni liberi vale l'intero tetto. Se il profilo non ha un tetto, serve `--max-giorno`.
+
+Se le ore disponibili non bastano, la proposta assegna quelle che ci sono e avvisa di quante ne mancano. Rilanciare la proposta per lo stesso progetto e periodo **sostituisce** quella precedente non ancora confermata; le ore già confermate restano.
+
+Esempio:
+
+```bash
+# 60 ore di un conto terzi nell'ultimo trimestre, al massimo 4 ore al giorno: prima in prova
+./run.sh rendiconta --dal 2026-10-01 --al 2026-12-31 --proponi CONTO-TERZI --tipo sssa --ore 60 --max-giorno 4 --prova
+./run.sh rendiconta --dal 2026-10-01 --al 2026-12-31 --proponi CONTO-TERZI --tipo sssa --ore 60 --max-giorno 4
+
+# controlla le righe «proposta» in dati/registro.csv e nel report, correggi a mano se serve, poi:
+./run.sh registra conferma --progetto CONTO-TERZI
+# oppure, per ripartire da zero:
+./run.sh registra annulla --progetto CONTO-TERZI
+```
+
+Si può anche confermare una parte sola, per esempio un mese: `./run.sh registra conferma --progetto CONTO-TERZI --dal 2026-10-01 --al 2026-10-31`.
 
 ## Esecuzione automatica
 
