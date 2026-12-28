@@ -83,9 +83,18 @@ def leggi_ore(testo) -> int:
     if not s:
         return 0
     if ":" in s:
-        h, m = s.split(":")
+        h, m, *_ = s.split(":")          # anche 4:30:00, come lo salva Excel
         return int(h) * 60 + int(m)
     return int(round(float(s) * 60))
+
+
+def leggi_data(testo: str) -> dt.date:
+    """'2026-10-09' oppure, come la salva Excel in italiano, '09/10/2026' o '9/10/26'."""
+    s = str(testo).strip()
+    if "/" in s:
+        g, m, a = (int(x) for x in s.split("/"))
+        return dt.date(a + 2000 if a < 100 else a, m, g)
+    return dt.date.fromisoformat(s[:10])
 
 
 def leggi_registro(percorso: Path = None) -> list:
@@ -94,8 +103,12 @@ def leggi_registro(percorso: Path = None) -> list:
     if not percorso.exists():
         return []
     voci = []
-    with open(percorso, encoding="utf-8-sig", newline="") as f:
-        righe = [r for r in f if r.strip() and not r.lstrip().startswith("#")]
+    try:
+        testo = percorso.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:              # CSV salvato da Excel senza UTF-8
+        testo = percorso.read_text(encoding="cp1252")
+    righe = [r for r in testo.splitlines()
+             if r.strip(" ;\t") and not r.lstrip().startswith("#")]   # Excel aggiunge righe di soli ;
     for n, r in enumerate(csv.DictReader(righe, delimiter=";"), start=2):
         try:
             tipo = (r.get("tipo") or "").strip().lower()
@@ -106,7 +119,7 @@ def leggi_registro(percorso: Path = None) -> list:
                 stato = ""
             if stato not in ("", PROPOSTA):
                 raise ValueError(f"stato «{stato}» (lascia vuoto oppure scrivi {PROPOSTA})")
-            voci.append(Voce(dt.date.fromisoformat(r["data"].strip()), r["progetto"].strip(), tipo,
+            voci.append(Voce(leggi_data(r["data"]), r["progetto"].strip(), tipo,
                              leggi_ore(r["ore"]), (r.get("attivita") or "").strip(),
                              (r.get("fonte") or "").strip(), (r.get("nota") or "").strip(), stato))
         except (KeyError, ValueError, AttributeError) as ex:

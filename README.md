@@ -298,14 +298,18 @@ Dati un periodo, un progetto e un numero di ore, `rendiconta --proponi` distribu
 | `--strategia uniforme\|riempi` | `uniforme` (predefinita) distribuisce le ore in modo il più possibile uguale fra i giorni; `riempi` riempie i giorni in ordine dal primo |
 | `--blocco DURATA` | unità minima per giorno, predefinita `1:00`; con `0:30` si usano anche le mezz'ore |
 | `--max-giorno DURATA` | massimo per giorno su questo progetto, comprese le ore che il progetto ha già nel registro in quel giorno |
-| `--giorni ELENCO` | solo alcuni giorni: `lun,mer`, `lavorativi` (con lavoro per la Scuola) o `liberi` (weekend, festivi, ferie) |
+| `--giorni ELENCO` | solo alcuni giorni: `lun,mer`, `lavorativi` o `liberi`, anche combinati (`lun,mer,lavorativi`); vedi sotto |
 | `--solo-ordinarie` | solo `sssa`: usa le ore ordinarie, senza le eccedenze |
 | `--attivita TESTO` | testo per la colonna `attivita`, per esempio un work package |
 | `--prova` | mostra la proposta senza scriverla nel registro |
 
 Ore disponibili per giorno:
 - `sssa`: ore lavorate per la Scuola (o solo le ordinarie con `--solo-ordinarie`) meno le ore già dichiarate su progetti SSSA. Nessuna ora nei giorni senza lavoro per la Scuola.
-- `privata`: il tetto prudenziale del profilo meno le ore lavorate per la Scuola e le ore private già dichiarate. Nei giorni liberi vale l'intero tetto. Se il profilo non ha un tetto, serve `--max-giorno`.
+- `privata`: il tetto prudenziale del profilo meno le ore lavorate per la Scuola e le ore private già dichiarate. Nei giorni senza lavoro per la Scuola (weekend, festivi, ferie, scioperi) vale l'intero tetto. Se il profilo non ha un tetto, serve `--max-giorno`.
+
+Con `--giorni`, `lavorativi` e `liberi` cambiano significato secondo il tipo:
+- `sssa`: `lavorativi` sono i giorni con lavoro per la Scuola (sede, lavoro agile, missione); `liberi` sono tutti gli altri, compresi ferie, scioperi e assenze.
+- `privata`: `lavorativi` sono i giorni feriali di calendario, da lunedì a venerdì escluse le festività nazionali, qualunque cosa risulti nel cartellino (ferie, scioperi, patrono compresi); `liberi` sono i weekend e le festività nazionali.
 
 Se le ore disponibili non bastano, la proposta assegna quelle che ci sono e avvisa di quante ne mancano. Rilanciare la proposta per lo stesso progetto e periodo **sostituisce** quella precedente non ancora confermata; le ore già confermate restano.
 

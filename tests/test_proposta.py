@@ -103,17 +103,36 @@ def test_proposta_privata(prof):
     giorni = novembre(prof)
     # nei giorni liberi: 13 ore di tetto, max 6 al giorno
     p = rc.proponi(giorni, prof, "UE", "privata", 30 * 60, 60, 6 * 60, "uniforme",
-                   rc.filtro_giorni("liberi"), oggi=OGGI)
-    assert p.proposte == 30 * 60 and all(v.data.weekday() >= 5 or v.data == D(2026, 11, 20) for v in p.voci)
+                   rc.filtro_giorni("liberi", "privata"), oggi=OGGI)
+    assert p.proposte == 30 * 60 and all(v.data.weekday() >= 5 for v in p.voci)
     # nei giorni lavorati non si supera il tetto prudenziale (13 ore con la Scuola)
     p = rc.proponi(giorni, prof, "UE", "privata", 999 * 60, 60, None, "riempi",
-                   rc.filtro_giorni("lavorativi"), oggi=OGGI)
+                   rc.filtro_giorni("lavorativi", "privata"), oggi=OGGI)
     g = {x.data: x for x in giorni}
     assert all(g[v.data].lavorate + v.minuti <= 13 * 60 for v in p.voci)
     # senza tetto serve --max-giorno
     prof.limite_privato = None
     with pytest.raises(sw.StartWebError, match="max-giorno"):
         rc.proponi(giorni, prof, "UE", "privata", 60, 60, None, "uniforme", oggi=OGGI)
+
+
+def test_lavorativi_dipende_dal_tipo(prof):
+    giorni = {g.data: g for g in novembre(prof)}
+    sciopero = giorni[D(2026, 11, 20)]                    # venerdì senza lavoro per la Scuola
+    assert not rc.filtro_giorni("lavorativi", "sssa")(sciopero)
+    assert rc.filtro_giorni("liberi", "sssa")(sciopero)
+    assert rc.filtro_giorni("lavorativi", "privata")(sciopero)   # per le attività private conta il calendario
+    assert not rc.filtro_giorni("liberi", "privata")(sciopero)
+    assert not rc.filtro_giorni("lavorativi", "privata")(giorni[D(2026, 11, 21)])
+
+
+def test_giorni_feriali():
+    assert rc.pasqua(2026) == D(2026, 4, 5) and rc.pasqua(2027) == D(2027, 3, 28)
+    assert not rc.feriale(D(2026, 4, 6))                  # lunedì dell'Angelo
+    assert not rc.feriale(D(2026, 12, 8)) and not rc.feriale(D(2026, 6, 2))
+    assert not rc.feriale(D(2026, 12, 26)) and not rc.feriale(D(2026, 12, 27))
+    assert rc.feriale(D(2026, 6, 17))                     # un patrono: festa locale, resta feriale
+    assert rc.feriale(D(2026, 12, 28))
 
 
 def test_proposta_compatibile_con_i_controlli(prof):
@@ -138,6 +157,16 @@ def test_stato_nel_registro(tmp_path):
     f.write_text("data;progetto;tipo;ore;stato\n2026-11-03;CT;sssa;1;boh\n", encoding="utf-8")
     with pytest.raises(sw.StartWebError, match="stato"):
         reg.leggi_registro(f)
+
+
+def test_registro_salvato_da_excel(tmp_path):
+    f = tmp_path / "registro.csv"
+    f.write_bytes("# commento;;;;;;;\r\ndata;progetto;tipo;ore;attivita;fonte;nota;stato\r\n"
+                  "19/06/2026;UE;privata;04:00;WP7;;;\r\n;;;;;;;\r\n"
+                  "9/10/26;CT;sssa;2:30:00;;;nota è;proposta\r\n".encode("cp1252"))
+    v = reg.leggi_registro(f)
+    assert [(x.data, x.minuti, x.proposta) for x in v] == [(D(2026, 6, 19), 240, False), (D(2026, 10, 9), 150, True)]
+    assert v[1].nota == "nota è"
 
 
 # ---- comandi da terminale ---------------------------------------------------------------

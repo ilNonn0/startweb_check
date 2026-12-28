@@ -107,7 +107,7 @@ def test_giornate_tipiche(prof3):
     assert (sede.tipo, sede.inizio, sede.fine, sede.lavorate, sede.eccedenti) == ("sede", 564, 1128, 519, 54)
     assert sede.private == 780 - 519
     agile = giorno(g, 12, 3)
-    assert (agile.tipo, agile.inizio, agile.fine, agile.stimato) == ("lavoro agile", 540, 1035, True)
+    assert (agile.tipo, agile.inizio, agile.fine, agile.stimato) == ("lavoro agile", 540, 1035, "lavoro agile")
     venerdi = giorno(g, 11, 6)
     assert (venerdi.lavorate, venerdi.ordinarie, venerdi.eccedenti) == (333, 300, 33)
     missione = giorno(g, 12, 4)
@@ -206,3 +206,16 @@ def test_controllo_mensile_invariato(tmp_path):
     b = subprocess.run(base + ["controlla"] + opz, env=env, capture_output=True, text=True)
     assert a.returncode == b.returncode == 1 and "Teoriche 56:30" in a.stdout
     assert a.stdout.split("Report:")[0] == b.stdout.split("Report:")[0]
+
+
+def test_missione_a_giornata():
+    """Missione a giornata senza orari: giorno di missione con orario stimato dal profilo."""
+    import startweb_check as s
+    prof = rc.carica_profilo(ROOT / "profilo.esempio.yaml")
+    g = s.Giorno(dt.date(2026, 10, 9), "ELAB P1", 300, 300, [], [], [(" 081 MISSIONE A GIORNATA", 300, "OO")],
+                 [{"descr": " 081 MISSIONE A GIORNATA", "inizio": -1, "fine": -1, "fonte": "cartellino"}], [])
+    r = rc.calcola_giorno(g, prof, dt.date(2026, 12, 28))
+    assert r.tipo == "missione" and r.lavorate == 300
+    assert r.stimato == "missione a giornata" and (r.inizio, r.fine) == (9 * 60, 14 * 60)
+    assert "orario stimato dal profilo (missione a giornata)" in r.note
+    assert g.descr_attivita() == "missione" and s.buono_giorno(g) is None

@@ -190,7 +190,7 @@ class GiornoOre:
     teorico: Optional[int] = None
     inizio: Optional[int] = None    # inizio del lavoro per la Scuola
     fine: Optional[int] = None      # fine del lavoro per la Scuola
-    stimato: bool = False           # orario stimato (lavoro agile)
+    stimato: str = ""               # orario stimato: "lavoro agile" o "missione a giornata"
     lavorate: int = 0               # ore lavorate per la Scuola
     ordinarie: int = 0
     eccedenti: int = 0
@@ -244,16 +244,18 @@ def calcola_giorno(g: sw.Giorno, prof: Profilo, oggi: dt.date) -> GiornoOre:
                    if "MISSIONE" in x["descr"].upper() and "RECUP" not in x["descr"].upper()
                    and x["inizio"] is not None and x["inizio"] >= 0 and x["fine"] is not None]
     agile = g.minuti_voce("LAVORO AGILE")
-    if agile and not intervalli:
-        intervalli = [finestra_agile(agile, prof.ingresso_agile, prof.pausa_agile)]
-        r.stimato = True
+    missione_giornata = g.minuti_voce("MISSIONE A GIORN")
+    if (agile or missione_giornata) and not intervalli:
+        # nessun orario sul portale: finestra stimata dal profilo, come per il lavoro agile
+        intervalli = [finestra_agile(agile + missione_giornata, prof.ingresso_agile, prof.pausa_agile)]
+        r.stimato = "lavoro agile" if agile else "missione a giornata"
     if intervalli:
         r.inizio, r.fine = min(i for i, _ in intervalli), max(f for _, f in intervalli)
 
     tipi = []
     if g.coppie:
         tipi.append("sede")
-    if g.minuti_voce("MISSIONE O TRASF", "ECC.MISSIO"):
+    if g.minuti_voce(*sw.VOCI_MISSIONE):
         tipi.append("missione")
     if agile:
         tipi.append("lavoro agile")
@@ -276,7 +278,7 @@ def calcola_giorno(g: sw.Giorno, prof: Profilo, oggi: dt.date) -> GiornoOre:
     for an in g.anomalie:
         r.note.append(f"anomalia: {an['descr']}")
     if r.stimato:
-        r.note.append("orario stimato dal profilo (lavoro agile)")
+        r.note.append(f"orario stimato dal profilo ({r.stimato})")
     if g.data.weekday() < 5 and g.teorico:
         atteso = prof.settimana[g.data.weekday()][0]
         if g.teorico != atteso:
@@ -363,8 +365,38 @@ class Proposta:
         return sum(v.minuti for v in self.voci)
 
 
-def filtro_giorni(testo: Optional[str]):
-    """'lun,mer,ven', 'lavorativi', 'liberi' o combinazioni -> funzione GiornoOre -> bool."""
+def pasqua(anno: int) -> dt.date:
+    """Domenica di Pasqua (calendario gregoriano)."""
+    a, b, c = anno % 19, anno // 100, anno % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7  # noqa: E741
+    m = (a + 11 * h + 22 * l) // 451
+    mese = (h + l - 7 * m + 114) // 31
+    giorno = (h + l - 7 * m + 114) % 31 + 1
+    return dt.date(anno, mese, giorno)
+
+
+FESTE_NAZIONALI = [(1, 1), (1, 6), (4, 25), (5, 1), (6, 2), (8, 15), (11, 1), (12, 8), (12, 25), (12, 26)]
+
+
+def feriale(data: dt.date) -> bool:
+    """Giorno lavorativo di calendario: da lunedì a venerdì, escluse le festività nazionali.
+    Il santo patrono non è escluso perché è una festa locale."""
+    if data.weekday() >= 5 or (data.month, data.day) in FESTE_NAZIONALI:
+        return False
+    return data != pasqua(data.year) + dt.timedelta(days=1)
+
+
+def filtro_giorni(testo: Optional[str], tipo: str = "sssa"):
+    """'lun,mer,ven', 'lavorativi', 'liberi' o combinazioni -> funzione GiornoOre -> bool.
+
+    «lavorativi» dipende dal tipo: per i progetti sssa sono i giorni con lavoro per la Scuola
+    (sede, lavoro agile, missione); per le attività private sono i giorni feriali di calendario,
+    da lunedì a venerdì escluse le festività nazionali, comprese ferie, scioperi e patrono.
+    «liberi» è il complemento."""
     if not testo:
         return lambda g: True
     settimana, categorie = set(), set()
@@ -380,7 +412,8 @@ def filtro_giorni(testo: Optional[str]):
     def ok(g) -> bool:
         if settimana and g.data.weekday() not in settimana:
             return False
-        if categorie and ("lavorativi" if g.lavorate else "liberi") not in categorie:
+        lavorativo = feriale(g.data) if tipo == "privata" else g.lavorate > 0
+        if categorie and ("lavorativi" if lavorativo else "liberi") not in categorie:
             return False
         return True
     return ok
@@ -784,7 +817,9 @@ def main(argv=None) -> int:
                          "riempi: dal primo giorno disponibile in avanti")
     gp.add_argument("--blocco", default="1:00", help="unità minima per giorno (predefinito 1:00)")
     gp.add_argument("--max-giorno", help="ore massime al giorno sul progetto, es. 4")
-    gp.add_argument("--giorni", help="giorni ammessi: lun,mar,... e/o lavorativi, liberi")
+    gp.add_argument("--giorni", help="giorni ammessi: lun,mar,... e/o lavorativi, liberi (per sssa: giorni "
+                        "con o senza lavoro per la Scuola; per privata: giorni feriali di calendario "
+                        "o weekend e festività nazionali)")
     gp.add_argument("--solo-ordinarie", action="store_true",
                     help="per i progetti sssa: solo ore ordinarie, senza eccedenze")
     gp.add_argument("--attivita", default="", help="attività o work package da scrivere nel registro")
@@ -827,7 +862,7 @@ def main(argv=None) -> int:
             blocco = reg.leggi_ore(args.blocco)
             max_giorno = reg.leggi_ore(args.max_giorno) if args.max_giorno else None
             proposta = proponi(giorni, prof, progetto, args.tipo, reg.leggi_ore(args.ore), blocco,
-                               max_giorno, args.strategia, filtro_giorni(args.giorni),
+                               max_giorno, args.strategia, filtro_giorni(args.giorni, args.tipo),
                                args.solo_ordinarie, args.attivita.strip(), oggi)
             proposta.sostituite = len(vecchie)
             voci = voci + proposta.voci

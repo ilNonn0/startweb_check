@@ -269,6 +269,10 @@ class StartWeb:
 # Modello dati
 # --------------------------------------------------------------------------
 
+# voci del cartellino che indicano una missione: a ore, a giornata, ore eccedenti in missione
+VOCI_MISSIONE = ("MISSIONE O TRASF", "MISSIONE A GIORN", "ECC.MISSIO")
+
+
 @dataclass
 class Giorno:
     data: dt.date
@@ -316,7 +320,7 @@ class Giorno:
             u = d.upper()
             if "LAVORO AGILE" in u and "lavoro agile" not in tipi:
                 tipi.append("lavoro agile")
-            if "MISSIONE O TRASF" in u and "missione" not in tipi:
+            if any(t in u for t in VOCI_MISSIONE) and "missione" not in tipi:
                 tipi.append("missione")
         for g in self.giustificativi:
             u = g["descr"].upper()
@@ -583,7 +587,7 @@ def analisi_pausa(g: Giorno) -> Optional[Pausa]:
 def buono_giorno(g: Giorno):
     """(maturato, motivo) per i giorni in sede; None se il buono non è in gioco
     (lavoro agile, missione, assenza, festivo)."""
-    if not g.timbrature or g.minuti_voce("LAVORO AGILE", "MISSIONE O TRASF", "ECC.MISSIO"):
+    if not g.timbrature or g.minuti_voce("LAVORO AGILE", *VOCI_MISSIONE):
         return None
     versi = [v for v, _ in g.timbrature]
     if len(versi) % 2 or any(v != ("E" if i % 2 == 0 else "U") for i, v in enumerate(versi)):
@@ -624,9 +628,9 @@ def analizza(giorni, totali_voce, richieste, residui, voci, anno, mese, oggi) ->
     r["sede_conteggiate"] = sum(g.minuti_voce("ORDINARIO", "ECCEDENZA") for g in sede)
     agile = [g for g in contati if g.minuti_voce("LAVORO AGILE")]
     r["agile_giorni"], r["agile_min"] = len(agile), sum(g.minuti_voce("LAVORO AGILE") for g in agile)
-    r["missione_min"] = sum(g.minuti_voce("MISSIONE O TRASF") for g in contati)
+    r["missione_min"] = sum(g.minuti_voce("MISSIONE O TRASF", "MISSIONE A GIORN") for g in contati)
     r["missione_ecc"] = sum(g.minuti_voce("ECC.MISSIO") for g in contati)
-    r["missione_giorni"] = sum(1 for g in contati if g.minuti_voce("MISSIONE O TRASF", "ECC.MISSIO"))
+    r["missione_giorni"] = sum(1 for g in contati if g.minuti_voce(*VOCI_MISSIONE))
     r["eccedenze"] = sum(g.minuti_voce("IN ECCEDENZA") for g in contati)
     r["difetto"] = sum(g.minuti_voce("IN DIFETTO") for g in contati)
     r["pausa_persa"] = sum((analisi_pausa(g) or Pausa("")).decurtati or 0 for g in sede)
