@@ -1,9 +1,10 @@
 # startweb_check: cartellino StartWeb e ore da rendicontare
 
-Lo script legge dal portale StartWeb della Scuola Superiore Sant'Anna il tuo cartellino. Ha due comandi:
+Lo script legge dal portale StartWeb della Scuola Superiore Sant'Anna il tuo cartellino. Ha tre comandi:
 
 - **`controlla`** (predefinito): analizza un mese e segnala errori e anomalie, con l'indicazione di come risolverli.
 - **`rendiconta`**: per ogni giorno di un periodo calcola le ore lavorate per la Scuola, da rendicontare su progetti SSSA, e le ore disponibili per attività private come incarichi esterni autorizzati. Vedi [Rendicontazione delle ore](#rendicontazione-delle-ore).
+- **`registra`**: importa i timesheet già consegnati nel registro unico delle ore dichiarate (`dati/registro.csv`) e ne mostra i totali; `rendiconta` usa il registro per calcolare le ore residue e segnalare sovrapposizioni. Vedi [Registro delle ore dichiarate](#registro-delle-ore-dichiarate).
 
 Il controllo mensile scarica cartellino, richieste, voci mensili e residui, e produce:
 
@@ -16,7 +17,7 @@ Lo script si limita a leggere e non modifica nulla sul portale. Tutti i dati son
 
 ## Installazione (una sola volta)
 
-Python 3.9 o successivo. Viene creato un ambiente virtuale (`.venv`) dentro la cartella del progetto. Le dipendenze (`requests`, `keyring`) sono installate in questo ambiente, così il Python di sistema non viene toccato.
+Python 3.9 o successivo. Viene creato un ambiente virtuale (`.venv`) dentro la cartella del progetto. Le dipendenze (`requests`, `keyring`, `PyYAML`, `xlrd`, `openpyxl`) sono installate in questo ambiente, così il Python di sistema non viene toccato.
 
 **macOS / Linux**
 
@@ -42,7 +43,7 @@ Utente e ID vengono salvati in `dati/config.json`, dentro la cartella del proget
 - la variabile d'ambiente `STARTWEB_PASSWORD`;
 - `STARTWEB_PASSWORD_FILE`, il percorso di un file che contiene solo la password. Il file deve avere i permessi `chmod 600`, altrimenti lo script si rifiuta di leggerlo.
 
-Per usare `rendiconta` imposta il profilo orario corretto in `dati/profilo.yaml`. Durante l'installazione viene creato `dati/profilo.esempio.yaml`. Vedi [Profilo orario](#profilo-orario).
+Per usare `rendiconta` imposta il profilo orario corretto in `dati/profilo.yaml`. Durante l'installazione `dati/profilo.yaml` viene creato copiando `profilo.esempio.yaml`, che si trova nella cartella del progetto. Vedi [Profilo orario](#profilo-orario).
 
 `run.sh` e `run.bat` attivano il virtual environment, lanciano lo script con le opzioni ricevute, disattivano l'ambiente e restituiscono il codice di uscita dello script. Non lanciare lo script con il comando `python3 startweb_check.py`.
 
@@ -63,6 +64,8 @@ Su Windows basta cancellare la cartella del progetto e le attività pianificate.
 ./run.sh --mese prec       # controllo del mese appena chiuso
 ./run.sh controlla --mese prec    # identico, con il nome del comando
 ./run.sh rendiconta --mese 2026-11  # ore SSSA e private per giorno (vedi sotto)
+./run.sh registra importa FILE --progetto X --tipo sssa   # timesheet nel registro (vedi sotto)
+./run.sh registra mostra           # ore dichiarate per progetto e mese
 ```
 
 Tutto ciò che lo script produce finisce nella sottocartella `dati/` del progetto, esclusa da git (per usare un'altra cartella imposta `STARTWEB_DIR`):
@@ -76,6 +79,7 @@ Tutto ciò che lo script produce finisce nella sottocartella `dati/` del progett
 | `dati/archivio/AAAA-MM/<data-ora>/` | risposte originali del portale e istantanea dei giorni |
 | `dati/rendiconta_<dal>_<al>.html/.csv` | report delle ore da rendicontare |
 | `dati/cache/` | cartellini mensili scaricati da `rendiconta` |
+| `dati/registro.csv` | registro delle ore dichiarate su progetti e attività private (comando `registra`) |
 
 Codici di uscita: `0` nessun errore, `1` errori trovati nel cartellino, `2` esecuzione fallita (login, rete, opzioni errate). Il codice 1 serve per farsi avvisare quando lo script gira da solo.
 
@@ -131,6 +135,7 @@ Serve a chi rendiconta su progetti conto terzi, regionali o europei, oppure su i
 | **Private (max)** | ore indicative per attività private: tetto giornaliero prudenziale meno le ore SSSA |
 | **Fasce libere** | quando puoi collocare le attività private: prima dell'inizio e dopo la fine del lavoro per la Scuola |
 | **Note** | orario stimato, giornata in correzione, anomalie, orario teorico diverso dal profilo |
+| **Dichiarate**, **Residue SSSA**, **Residue private** | solo se c'è il [registro](#registro-delle-ore-dichiarate): ore già dichiarate per progetto e ore ancora disponibili |
 
 Il riepilogo divide i totali per mese. Le ore private sono separate tra giorni con lavoro per la Scuola e giorni liberi (weekend, festivi, ferie).
 
@@ -145,6 +150,7 @@ Il riepilogo divide i totali per mese. Le ore private sono separate tra giorni c
 | `--dal AAAA-MM-GG`, `--al AAAA-MM-GG` | periodo da analizzare (`--al` predefinito: ieri) |
 | `--mese AAAA-MM` | in alternativa: un mese intero |
 | `--profilo FILE` | profilo orario diverso da `dati/profilo.yaml` |
+| `--registro FILE`, `--senza-registro` | registro diverso da `dati/registro.csv`; oppure ignoralo |
 | `--aggiorna` | riscarica anche i mesi già chiusi |
 | `--offline` | usa solo i dati già salvati, senza login |
 | `--no-apri`, `--silenzioso` | non apre il report; non stampa il riepilogo |
@@ -180,6 +186,91 @@ attivita_private:
 | 4 | 5 rientri: 4 giorni da 7 ore, 1 da 8 ore | `giorno_lungo: mercoledi` |
 
 Un giorno di lavoro agile va dall'ingresso indicato per le ore che il cartellino attribuisce a quel giorno, più la pausa alle 13:00 se il giorno supera le 6 ore. Per esempio, nell'ipotesi 3 con ingresso alle 9:00: 9:00-17:15 dal lunedì al giovedì, 9:00-14:00 il venerdì. Lo script avvisa se l'uscita stimata cade fuori dalla fascia di uscita prevista dall'ipotesi, e se l'orario teorico di un giorno non corrisponde all'ipotesi indicata. Scrivi gli orari tra virgolette (`"09:00"`): senza, YAML li interpreta in modo diverso.
+
+## Registro delle ore dichiarate
+
+Il registro (`dati/registro.csv`) raccoglie le ore già dichiarate:
+- sui progetti della Scuola, tipo `sssa`: per esempio un contratto conto terzi o un progetto Europeo;
+- sulle attività private, tipo `privata`: per esempio un incarico esterno autorizzato.
+
+Si alimenta con il comando `registra`, che importa i timesheet già consegnati. Si può anche correggere a mano: è un CSV con il punto e virgola, apribile con Excel. `rendiconta` lo legge da solo, se esiste.
+
+```
+data;progetto;tipo;ore;attivita;fonte;nota
+2026-10-01;CONTO-TERZI;sssa;3:00;;prospetto_ore.csv;
+2026-10-01;PROGETTO-UE;privata;2:00;WP7;time_sheet.xls;
+```
+
+| Colonna | Contenuto |
+|---|---|
+| `data` | giorno, `AAAA-MM-GG` |
+| `progetto` | nome del progetto o dell'incarico, come lo scrivi in `--progetto` |
+| `tipo` | `sssa` (progetto della Scuola) o `privata` (incarico esterno) |
+| `ore` | `3`, `3:30` oppure `3,5` |
+| `attivita` | facoltativa: work package o attività (riempita dall'importazione per WP) |
+| `fonte` | facoltativa: file da cui è stata importata la riga |
+| `nota` | facoltativa |
+
+Le righe che iniziano con `#` sono commenti.
+
+### Il comando `registra`
+
+```bash
+./run.sh registra importa FILE --progetto NOME --tipo sssa|privata [--persona TESTO] [--prova]
+./run.sh registra mostra [--dal AAAA-MM-GG] [--al AAAA-MM-GG]
+```
+
+| Azione | Cosa fa |
+|---|---|
+| `importa` | legge un timesheet già consegnato e ne aggiunge le ore al registro |
+| `mostra` | stampa le ore del registro per tipo, progetto e mese, con i totali per progetto |
+
+Opzioni di `importa`:
+
+| Opzione | Effetto |
+|---|---|
+| `FILE` | timesheet in formato `.csv`, `.xls` o `.xlsx` |
+| `--progetto NOME` | obbligatoria: nome del progetto o incarico da scrivere nel registro |
+| `--tipo sssa\|privata` | obbligatoria: `sssa` per i progetti della Scuola, `privata` per gli incarichi esterni |
+| `--persona TESTO` | per le griglie con più persone: un testo che compare solo nella tua riga, per esempio il cognome |
+| `--prova` | mostra cosa verrebbe importato, senza modificare il registro |
+| `--registro FILE` | registro diverso da `dati/registro.csv` (vale anche per `mostra`) |
+
+Esempi:
+
+```bash
+# prospetto trimestrale di un conto terzi, con una riga per persona
+./run.sh registra importa prospetto_ore.csv --progetto CONTO-TERZI --tipo sssa --persona Rossi --prova
+./run.sh registra importa prospetto_ore.csv --progetto CONTO-TERZI --tipo sssa --persona Rossi
+
+# time recording di un progetto europeo svolto come incarico esterno
+./run.sh registra importa time_sheet.xls --progetto PROGETTO-UE --tipo privata
+
+# ore dichiarate da luglio in poi
+./run.sh registra mostra --dal 2026-07-01
+```
+
+**Formati riconosciuti in automatico:**
+- **Griglia mensile per persona**, come i prospetti delle ore dei contratti conto terzi. Per ogni mese c'è un'intestazione (`Sep-26`, `set-26`, `settembre 2026`), poi la riga `Nominativo, 1, 2, … 31, Totale` e una riga per persona. Serve `--persona`. Lo script controlla anche che la somma dei giorni corrisponda alla colonna Totale e avvisa se non torna.
+- **Time recording per work package**, come il modello dei progetti europei: un foglio per mese, una riga con le date dei giorni e una riga per WP, fino alla riga `Total`. Le ore sono tutte della persona del timesheet e il WP finisce nella colonna `attivita`.
+
+**Importazioni ripetute.** Importare di nuovo un timesheet, per esempio dopo una correzione, **sostituisce** le voci di quel progetto nel periodo coperto dal file, invece di duplicarle. Le voci degli altri progetti, e quelle dello stesso progetto fuori da quel periodo, restano invariate.
+
+Codici di uscita: `0` importazione riuscita, `2` file non trovato, formato non riconosciuto, persona non trovata o registro non leggibile.
+
+### Controlli in `rendiconta`
+
+Quando il registro esiste, `rendiconta` mostra per ogni giorno le ore dichiarate per progetto e le ore residue, sia per la Scuola sia per le attività private. Aggiunge anche il riepilogo per progetto e questi controlli:
+
+| Livello | Controllo |
+|---|---|
+| errore | ore su progetti SSSA in un giorno senza lavoro per la Scuola (festivo, ferie, sciopero, assenza) |
+| errore | ore su progetti SSSA oltre le ore lavorate nel giorno |
+| errore | Scuola più attività private oltre le 24 ore |
+| da verificare | Scuola più attività private oltre il tetto prudenziale del profilo, se impostato |
+| informazione | ore dichiarate in giorni non ancora elaborati dal portale |
+
+In caso di errori `rendiconta` esce con codice `1`. Le ore private nei giorni liberi (weekend, festivi, ferie) sono sempre ammesse; il tetto prudenziale si può togliere dal profilo. Con `--senza-registro`, `rendiconta` ignora il registro.
 
 ## Esecuzione automatica
 
@@ -225,12 +316,12 @@ schtasks /Create /SC MONTHLY /D 16 /ST 09:00 /TN "startweb_check mese corrente" 
 ```bash
 source .venv/bin/activate
 pip install pytest
-python tests/build_fixtures.py    # rigenera i dati di esempio
+python tests/build_fixtures.py    # rigenera i dati di esempio (servono anche: pip install xlwt)
 python -m pytest tests -q
 deactivate
 ```
 
-I test coprono il controllo mensile e la rendicontazione, e usano dati di esempio nel formato delle risposte del portale, con nomi e identificativi fittizi. Login e download sono verificati con un finto portale locale.
+I test coprono il controllo mensile, la rendicontazione e il comando `registra`, e usano dati di esempio nel formato delle risposte del portale, con nomi e identificativi fittizi. Login e download sono verificati con un finto portale locale.
 
 ## Limiti
 

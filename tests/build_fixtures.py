@@ -212,7 +212,73 @@ VOCI_NOV = (VOCI.replace('"20261201000000","20261231000000",-256', '"20261101000
             .replace('"20261201000000","20261231000000",147', '"20261101000000","20261130000000",184'))
 
 
+def timesheet_di_esempio():
+    """Timesheet di esempio, con nomi inventati, nei formati importati da registra.py:
+    griglia mensile per persona (CSV in cp1252) e time recording per work package (XLS e XLSX).
+    Per rigenerarli servono xlwt e openpyxl (pip install xlwt openpyxl)."""
+    import datetime as dt
+    d = OUT / "timesheet"
+    d.mkdir(parents=True, exist_ok=True)
+    # --- griglia mensile per persona, come i prospetti dei contratti conto terzi
+    righe = [",,,,", "Prospetto ore lavorate nel periodo,,,,Trimestre,,,2", "relative al contratto di esempio,,,", ",,,"]
+    mesi = [("Oct-26", 31, {"Prof. Bianchi Luca": {1: 2, 5: 3}, "Tecnico Rossi Mario": {1: 3, 2: 3, 6: 2, 30: 3}}),
+            ("Nov-26", 30, {"Prof. Bianchi Luca": {3: 4}, "Tecnico Rossi Mario": {2: 2, 4: 3, 9: 3}})]
+    for intest, giorni, persone in mesi:
+        righe += [intest + ",,,", "Nominativo ," + ",".join(str(i) for i in range(1, giorni + 1)) + ",Totale"]
+        for nome, ore in persone.items():
+            celle = [str(ore.get(i, "")) for i in range(1, giorni + 1)]
+            righe.append(f"{nome}," + ",".join(celle) + f",{sum(ore.values())}")
+        righe += ["Totale," + "," * giorni, ",,,"]
+    righe += ["Riepilogo,,,", "Nominativo ,,,,Media Mese,,,,Ore Attese", "Tecnico Rossi Mario,,,,8,,,,20"]
+    (d / "griglia_persone.csv").write_bytes("\r\n".join(righe).encode("cp1252"))
+
+    # --- time recording per work package: un foglio per mese, righe WP, colonne giorni
+    ore = {dt.date(2026, 7, 6): ("WP7", 2), dt.date(2026, 7, 8): ("WP7", 8), dt.date(2026, 7, 9): ("WP2", 1.5),
+           dt.date(2026, 8, 10): ("WP7", 8), dt.date(2026, 8, 31): ("WP7", 1)}
+
+    def foglio_righe(anno, mese):
+        primo = dt.date(anno, mese, 1)
+        n = ((primo.replace(month=mese % 12 + 1, year=anno + mese // 12)) - primo).days
+        giorni = [primo + dt.timedelta(days=i) for i in range(n)]
+        out = [[""] * 36 for _ in range(26)]
+        out[4][0] = "TIME RECORDING"
+        out[7][0], out[7][7] = "Acronym", "PROGETTO-UE"
+        out[10][0], out[10][7] = "Name of the person working on the action:", "Dr. Mario Rossi"
+        out[15][1] = "Day WP hours"
+        for i, g in enumerate(giorni):
+            out[15][2 + i] = g
+        for r, wp in enumerate(["WP1", "WP2", "WP3", "WP4", "WP5", "WP6", "WP7"], start=16):
+            out[r][0], out[r][1] = "PROGETTO-UE", wp
+            for i, g in enumerate(giorni):
+                if g in ore and ore[g][0] == wp:
+                    out[r][2 + i] = ore[g][1]
+        out[24][0] = "Total"
+        return out
+
+    import xlwt, openpyxl
+    stile = xlwt.easyxf(num_format_str="YYYY-MM-DD")
+    libro = xlwt.Workbook()
+    libro.add_sheet("first").write(4, 0, "TIME RECORDING")
+    wb = openpyxl.Workbook()
+    wb.active.title = "first"
+    for anno, mese, nome in ((2026, 7, "lug"), (2026, 8, "ago"), (2026, 9, "set")):
+        sh, ws = libro.add_sheet(nome), wb.create_sheet(nome)
+        for r, riga in enumerate(foglio_righe(anno, mese)):
+            for c, v in enumerate(riga):
+                if v == "":
+                    continue
+                if isinstance(v, dt.date):
+                    sh.write(r, c, v, stile)
+                else:
+                    sh.write(r, c, v)
+                ws.cell(row=r + 1, column=c + 1, value=v)
+    libro.add_sheet("total").write(0, 2, 20.5)
+    libro.save(str(d / "time_recording_wp.xls"))
+    wb.save(str(d / "time_recording_wp.xlsx"))
+
+
 if __name__ == "__main__":
+    timesheet_di_esempio()
     d = OUT / "nov"
     d.mkdir(parents=True, exist_ok=True)
     (d / "cartellino.json").write_text(json.dumps(novembre()), encoding="utf-8")

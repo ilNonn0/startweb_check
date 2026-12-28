@@ -11,7 +11,10 @@ Uso (attraverso run.sh, che attiva il virtual environment):
     ./run.sh rendiconta --dal 2026-01-01 --al 2026-06-30 --aggiorna
 
 L'orario standard dei giorni di lavoro agile viene dal profilo dati/profilo.yaml
-(ipotesi oraria della Scuola, ingresso, pausa).
+(ipotesi oraria della Scuola, ingresso, pausa). Se esiste dati/registro.csv (vedi
+il comando registra, registra.py), mostra anche le ore già dichiarate, le residue e i controlli.
+
+Codici di uscita: 0 nessun problema, 1 errori nel registro, 2 esecuzione fallita.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 import startweb_check as sw
+import registra as reg
 
 FILE_PROFILO = sw.CARTELLA_DATI / "profilo.yaml"
 CARTELLA_CACHE = sw.CARTELLA_DATI / "cache"
@@ -193,6 +197,19 @@ class GiornoOre:
     assenze: list = field(default_factory=list)
     private: Optional[int] = None   # ore indicative per attività private (None = senza tetto)
     note: list = field(default_factory=list)
+    # dal registro delle ore dichiarate
+    dich_sssa: int = 0
+    dich_private: int = 0
+    progetti: list = field(default_factory=list)     # [(progetto, tipo, minuti)]
+    problemi: list = field(default_factory=list)     # [(livello, testo)]
+
+    @property
+    def residue_sssa(self) -> int:
+        return max(0, self.lavorate - self.dich_sssa)
+
+    @property
+    def residue_private(self) -> Optional[int]:
+        return None if self.private is None else max(0, self.private - self.dich_private)
 
     @property
     def fasce_private(self) -> str:
@@ -264,6 +281,66 @@ def calcola_giorno(g: sw.Giorno, prof: Profilo, oggi: dt.date) -> GiornoOre:
             r.note.append(f"teorico {sw.hm(g.teorico)} diverso dall'ipotesi {prof.ipotesi} "
                           f"({sw.hm(atteso)})")
     return r
+
+
+# --------------------------------------------------------------------------
+# Registro delle ore dichiarate
+# --------------------------------------------------------------------------
+
+def applica_registro(giorni: list, voci: list, prof: Profilo) -> list:
+    """Assegna ai giorni le ore del registro e segnala i problemi.
+    Restituisce le voci del registro che cadono in giorni non presenti nel periodo."""
+    per_data = {g.data: g for g in giorni}
+    fuori = []
+    for v in voci:
+        g = per_data.get(v.data)
+        if g is None:
+            fuori.append(v)
+            continue
+        g.progetti.append((v.progetto, v.tipo, v.minuti))
+        if v.tipo == "sssa":
+            g.dich_sssa += v.minuti
+        else:
+            g.dich_private += v.minuti
+    for g in giorni:
+        if not g.progetti:
+            continue
+        sssa = ", ".join(f"{p} {sw.hm(m)}" for p, t, m in g.progetti if t == "sssa")
+        if not g.elaborato:
+            g.problemi.append((sw.INFO, "ore dichiarate in un giorno non ancora elaborato dal portale: "
+                                        "ricontrolla dopo l'elaborazione"))
+            continue
+        if g.dich_sssa and not g.lavorate:
+            g.problemi.append((sw.ERRORE, f"ore su progetti SSSA ({sssa}) in un giorno senza lavoro per "
+                                          f"la Scuola ({g.tipo})"))
+        elif g.dich_sssa > g.lavorate:
+            g.problemi.append((sw.ERRORE, f"ore su progetti SSSA ({sssa}) oltre le ore lavorate "
+                                          f"({sw.hm(g.dich_sssa)} su {sw.hm(g.lavorate)})"))
+        totale = g.lavorate + g.dich_private
+        if totale > 24 * 60:
+            g.problemi.append((sw.ERRORE, f"Scuola {sw.hm(g.lavorate)} + attività private "
+                                          f"{sw.hm(g.dich_private)}: oltre 24 ore"))
+        elif g.dich_private and prof.limite_privato is not None and totale > prof.limite_privato:
+            g.problemi.append((sw.ATTENZIONE, f"Scuola {sw.hm(g.lavorate)} + attività private "
+                                              f"{sw.hm(g.dich_private)} = {sw.hm(totale)}, oltre il tetto "
+                                              f"prudenziale di {sw.hm(prof.limite_privato)}"))
+    return fuori
+
+
+def per_progetto(giorni: list) -> list:
+    """[(tipo, progetto, anno, mese, minuti)] ordinati."""
+    tot = {}
+    for g in giorni:
+        for p, t, m in g.progetti:
+            k = (t, p, g.data.year, g.data.month)
+            tot[k] = tot.get(k, 0) + m
+    return [(*k, v) for k, v in sorted(tot.items())]
+
+
+def problemi(giorni: list) -> list:
+    """[(livello, data, testo)] ordinati per gravità e data."""
+    out = [(liv, g.data, t) for g in giorni for liv, t in g.problemi]
+    return sorted(out, key=lambda x: (sw.ORDINE_LIVELLI[x[0]], x[1]))
 
 
 # --------------------------------------------------------------------------
@@ -355,6 +432,9 @@ def riepiloga(giorni: list) -> dict:
         "private_liberi": None if any(g.private is None for g in el)
         else sum(g.private for g in el if not g.lavorate),
         "liberi": sum(1 for g in el if not g.lavorate),
+        "dich_sssa": sum(g.dich_sssa for g in giorni),
+        "dich_private": sum(g.dich_private for g in giorni),
+        "residue_sssa": sum(g.residue_sssa for g in el),
     }
 
 
@@ -381,6 +461,18 @@ def testo_console(giorni, prof, dal, al) -> str:
                      + (f" · {r['da_elaborare']} gg da elaborare" if r["da_elaborare"] else ""))
     righe += ["", f"Totale: SSSA {sw.hm(t['lavorate'])} in {t['con_lavoro']} giorni "
                   f"(sede {t['sede']}, lavoro agile {t['agile']}, missione {t['missione']}); {priv(t)}"]
+    if any(g.progetti for g in giorni):
+        righe += ["", f"Registro: dichiarate {sw.hm(t['dich_sssa'])} su progetti SSSA "
+                      f"(residue {sw.hm(t['residue_sssa'])}) e {sw.hm(t['dich_private'])} su attività private"]
+        for tipo, prog, a, m, minuti in per_progetto(giorni):
+            righe.append(f"  {tipo:<8} {prog:<20} {sw.NOMI_MESI[m - 1]} {a}: {sw.hm(minuti)}")
+        pr = problemi(giorni)
+        n = {lv: sum(1 for x in pr if x[0] == lv) for lv in sw.ORDINE_LIVELLI}
+        righe += ["", f"Controlli sul registro: {n[sw.ERRORE]} errori, {n[sw.ATTENZIONE]} da verificare, "
+                      f"{n[sw.INFO]} informazioni"]
+        for liv, d, testo in pr:
+            if liv != sw.INFO:
+                righe.append(f"  [{liv}] {sw.fmt_data(d)}/{d.year}: {testo}")
     if prof.avvisi:
         righe += ["", "Avvisi sul profilo:"] + [f"  - {x}" for x in prof.avvisi]
     return "\n".join(righe)
@@ -407,6 +499,25 @@ def report_html(giorni, prof, dal, al, oggi) -> str:
            f"<div>Giorni lavorati<b>{t['con_lavoro']}</b></div>",
            f"<div>Private nei giorni lavorati (max)<b>{priv_lav}</b></div>",
            f"<div>Private nei {t['liberi']} giorni liberi (max)<b>{priv_lib}</b></div></div>"]
+    con_registro = any(g.progetti for g in giorni)
+    if con_registro:
+        out.append("<div class='kpi'>"
+                   f"<div>Dichiarate SSSA<b>{sw.hm(t['dich_sssa'])}</b></div>"
+                   f"<div>Residue SSSA<b>{sw.hm(t['residue_sssa'])}</b></div>"
+                   f"<div>Dichiarate private<b>{sw.hm(t['dich_private'])}</b></div></div>")
+        pr = problemi(giorni)
+        out.append("<h2>Controlli sul registro</h2>")
+        if not pr:
+            out.append("<p>Nessun problema: le ore dichiarate sono compatibili con il cartellino.</p>")
+        for liv, d, testo in pr:
+            out.append(f"<div class='seg {liv}'><p><span class='lv'>{liv}</span> "
+                       f"{sw.fmt_data(d)}/{d.year} · {e(testo)}</p></div>")
+        out.append("<h2>Ore dichiarate per progetto</h2><table><tr><th>Tipo</th><th>Progetto</th>"
+                   "<th>Mese</th><th>Ore</th></tr>")
+        for tipo, prog, a, m, minuti in per_progetto(giorni):
+            out.append(f"<tr><td>{tipo}</td><td>{e(prog)}</td><td>{sw.NOMI_MESI[m - 1]} {a}</td>"
+                       f"<td class='n'>{sw.hm(minuti)}</td></tr>")
+        out.append("</table>")
     if prof.avvisi:
         out.append("<div class='seg ATTENZIONE'><p><b>Avvisi sul profilo</b></p>"
                    + "".join(f"<p>{e(x)}</p>" for x in prof.avvisi) + "</div>")
@@ -423,9 +534,13 @@ def report_html(giorni, prof, dal, al, oggi) -> str:
     out.append("</table>")
     out.append("<h2>Dettaglio giornaliero</h2><table><tr><th>Giorno</th><th>Tipo</th><th>Orario SSSA</th>"
                "<th>Ore SSSA</th><th>Ordinarie</th><th>Eccedenti</th><th>Assenze</th>"
-               "<th>Private (max)</th><th>Fasce libere</th><th>Note</th></tr>")
+               "<th>Private (max)</th><th>Fasce libere</th>"
+               + ("<th>Dichiarate</th><th>Residue SSSA</th><th>Residue private</th>" if con_registro else "")
+               + "<th>Note</th></tr>")
     for g in giorni:
-        cls = "we" if not g.teorico and not g.lavorate else ("att" if g.note and not g.stimato else "")
+        livelli = {liv for liv, _ in g.problemi}
+        cls = ("err" if sw.ERRORE in livelli else "att" if sw.ATTENZIONE in livelli
+               else "we" if not g.teorico and not g.lavorate else ("att" if g.note and not g.stimato else ""))
         orario = ""
         if g.inizio is not None:
             orario = f"{sw.orario(g.inizio)}-{sw.orario(g.fine)}" + (" <small>(stima)</small>" if g.stimato else "")
@@ -435,7 +550,12 @@ def report_html(giorni, prof, dal, al, oggi) -> str:
                    f"<td class='n'>{sw.hm(g.ordinarie) if g.ordinarie else ''}</td>"
                    f"<td class='n'>{sw.hm(g.eccedenti) if g.eccedenti else ''}</td>"
                    f"<td>{e('; '.join(g.assenze))}</td><td class='n'>{priv}</td>"
-                   f"<td>{e(g.fasce_private)}</td><td>{e('; '.join(g.note))}</td></tr>")
+                   f"<td>{e(g.fasce_private)}</td>"
+                   + (f"<td>{e('; '.join(f'{p} {sw.hm(m)}' for p, _, m in g.progetti))}</td>"
+                      f"<td class='n'>{sw.hm(g.residue_sssa) if g.elaborato else ''}</td>"
+                      f"<td class='n'>{'' if not g.elaborato or g.residue_private is None else sw.hm(g.residue_private)}</td>"
+                      if con_registro else "")
+                   + f"<td>{e('; '.join(g.note + [t for _, t in g.problemi]))}</td></tr>")
     out.append("</table><p class='sub'>Ore SSSA: ore lavorate per la Scuola secondo le voci del cartellino "
                "(ordinario, lavoro agile, missione ed eccedenze; escluse assenze e permessi). "
                "Le ore per attività private sono indicative: per il lavoro autonomo il tetto giornaliero "
@@ -447,7 +567,9 @@ def scrivi_csv(giorni, percorso: Path) -> None:
     with open(percorso, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["data", "giorno", "tipo", "inizio_sssa", "fine_sssa", "orario_stimato", "ore_sssa",
-                    "ordinarie", "eccedenti", "teorico", "assenze", "private_max", "fasce_libere", "note"])
+                    "ordinarie", "eccedenti", "teorico", "assenze", "private_max", "fasce_libere",
+                    "dichiarate_sssa", "dichiarate_private", "residue_sssa", "residue_private",
+                    "progetti", "controlli", "note"])
         for g in giorni:
             w.writerow([g.data.isoformat(), sw.NOMI_GIORNI[g.data.weekday()], g.tipo,
                         sw.orario(g.inizio), sw.orario(g.fine), "si" if g.stimato else "",
@@ -455,7 +577,12 @@ def scrivi_csv(giorni, percorso: Path) -> None:
                         sw.hm(g.eccedenti) if g.elaborato else "",
                         sw.hm(g.teorico) if g.teorico is not None else "", "; ".join(g.assenze),
                         "" if not g.elaborato else ("libero" if g.private is None else sw.hm(g.private)),
-                        g.fasce_private, "; ".join(g.note)])
+                        g.fasce_private,
+                        sw.hm(g.dich_sssa) if g.dich_sssa else "", sw.hm(g.dich_private) if g.dich_private else "",
+                        sw.hm(g.residue_sssa) if g.elaborato else "",
+                        "" if not g.elaborato or g.residue_private is None else sw.hm(g.residue_private),
+                        " | ".join(f"{p} ({t}) {sw.hm(m)}" for p, t, m in g.progetti),
+                        " / ".join(f"[{liv}] {t}" for liv, t in g.problemi), "; ".join(g.note)])
 
 
 # --------------------------------------------------------------------------
@@ -486,6 +613,9 @@ def main(argv=None) -> int:
     ap.add_argument("--al", help="ultimo giorno, AAAA-MM-GG (predefinito: ieri)")
     ap.add_argument("--mese", help="in alternativa a --dal/--al: un mese intero, AAAA-MM")
     ap.add_argument("--profilo", type=Path, help=f"profilo orario YAML (predefinito: {FILE_PROFILO})")
+    ap.add_argument("--registro", type=Path,
+                    help=f"registro delle ore dichiarate (predefinito: {reg.FILE_REGISTRO}, se esiste)")
+    ap.add_argument("--senza-registro", action="store_true", help="ignora il registro")
     ap.add_argument("--aggiorna", action="store_true", help="riscarica anche i mesi già chiusi")
     ap.add_argument("--offline", action="store_true", help="usa solo i dati già salvati, senza login")
     ap.add_argument("--oggi", help="data di riferimento AAAA-MM-GG (per test)")
@@ -509,6 +639,8 @@ def main(argv=None) -> int:
         log = (lambda *_: None) if args.silenzioso else (lambda s: print(s, file=sys.stderr))
         cartellini = ottieni_cartellini(mesi_periodo(dal, al), oggi, args.aggiorna, args.offline, log)
         giorni = calcola_periodo(cartellini, prof, dal, al, oggi)
+        voci = [] if args.senza_registro else reg.leggi_registro(args.registro)
+        applica_registro(giorni, [v for v in voci if dal <= v.data <= al], prof)
     except sw.StartWebError as ex:
         print(f"ERRORE: {ex}", file=sys.stderr)
         return 2
@@ -532,7 +664,7 @@ def main(argv=None) -> int:
             webbrowser.open(f_html.as_uri())
         except Exception:
             pass
-    return 0
+    return 1 if any(liv == sw.ERRORE for liv, _, _ in problemi(giorni)) else 0
 
 
 if __name__ == "__main__":

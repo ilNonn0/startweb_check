@@ -11,6 +11,7 @@ Uso (attraverso run.sh, che attiva il virtual environment):
     ./run.sh --mese 2026-11                   # controllo di un mese a scelta
     ./run.sh controlla --mese prec            # come sopra, con il nome del comando
     ./run.sh rendiconta --dal 2026-11-01 --al 2026-12-31   # ore SSSA e private per giorno
+    ./run.sh registra importa FILE --progetto X --tipo sssa|privata   # timesheet già consegnati
     ./run.sh --salva-credenziali              # salva utente e password nel portachiavi
 
 Dipendenze: requests (obbligatoria), keyring (facoltativa, per non
@@ -1228,6 +1229,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "rendiconta":
         import rendiconta
         return rendiconta.main(argv[1:])
+    if argv and argv[0] == "registra":
+        import registra
+        return registra.main(argv[1:])
     if argv and argv[0] == "controlla":
         argv = argv[1:]
     ap = argparse.ArgumentParser(prog="run.sh [controlla]",
